@@ -5,7 +5,10 @@ import type {
   NewSessionInput,
   NewTabInput,
   PaneNode,
+  PcView,
   PtyExit,
+  RemoteLoginInput,
+  RemoteStatus,
   RulesPayload,
   SavedScreen,
   SessionConfig,
@@ -38,6 +41,9 @@ export type TerminalMenuAction =
   | { type: 'unsplit' }
   | null
 
+/** PC（中継機）の右クリックメニューで選ばれた操作 */
+export type PcMenuAction = { type: 'new-session' } | { type: 'new-group' } | { type: 'update' } | null
+
 /** グループの右クリックメニューで選ばれた操作（削除は確認済み） */
 export type GroupMenuAction = { type: 'new-session' } | { type: 'rename' } | { type: 'delete' } | null
 
@@ -53,6 +59,8 @@ export type MenuAction =
   | 'prev-tab'
   | 'font-settings'
   | 'toggle-dashboard'
+  | 'toggle-board'
+  | 'remote-settings'
 
 export interface AppInfo {
   platform: string
@@ -97,7 +105,8 @@ export interface NagayaApi {
   /** 端末の右クリックメニュー（hasSelection: 選択があるか） */
   terminalMenu(id: string, hasSelection: boolean): Promise<TerminalMenuAction>
 
-  createGroup(name: string): Promise<{ group: SessionGroup; layout: Layout }>
+  /** グループを作る（pcId はブラウザ版で、作る PC） */
+  createGroup(name: string, pcId?: string | null): Promise<{ group: SessionGroup; layout: Layout }>
   renameGroup(id: string, name: string): Promise<Layout>
   removeGroup(id: string): Promise<Layout>
   setGroupCollapsed(id: string, collapsed: boolean): Promise<Layout>
@@ -166,7 +175,40 @@ export interface NagayaApi {
   popoutResize(cols: number, rows: number): void
   popoutMenu(hasSelection: boolean): Promise<PopoutMenuAction>
   onPopoutData(cb: (msg: PopoutMessage) => void): () => void
+
+  // ---- ブラウザ版だけのもの ----
+  /** ほかのブラウザでセッション一覧が変わったとき */
+  onLayoutChanged(cb: (layout: Layout) => void): () => void
+  /** ≡ のメニュー（PC 版のメニューバーの代わり）を出す */
+  showAppMenu(): void
+  /** サイドバーに出す PC（中継機）の一覧 */
+  pcs(): PcView[]
+  onPcsChanged(cb: (pcs: PcView[]) => void): () => void
+  /** PC の右クリックメニュー */
+  pcMenu(pcId: string): Promise<PcMenuAction>
+  setPcCollapsed(pcId: string, collapsed: boolean): void
+  /** 端末の中のプロセスを起動し直す（画面を消して最初から） */
+  restartTab(id: string): Promise<void>
+  /** 判定の詳細（今の画面で判定し直したもの） */
+  explain(id: string): Promise<import('./detect').DetectResult | null>
+  /** 終了したときの画面を次の起動でも出すか */
+  setKeepScreen(keep: boolean): Promise<void>
+  /** テーマを変える（このブラウザだけ） */
+  setTheme(theme: import('./types').ThemeSetting): void
 }
+
+/** リモート接続の設定の窓（PC の nagaya のトレイから開く）に公開する API（window.nagayaSettings） */
+export interface SettingsApi {
+  getRemoteStatus(): Promise<RemoteStatus>
+  /** サイトの設定を読み、ログインしてつなぐ（失敗したら error に理由） */
+  remoteLogin(input: RemoteLoginInput): Promise<{ status: RemoteStatus; error?: string }>
+  remoteLogout(): Promise<RemoteStatus>
+  setRemoteEnabled(enabled: boolean): Promise<RemoteStatus>
+  /** サイトをブラウザで開く */
+  openSite(): void
+  onRemoteStatus(cb: (s: RemoteStatus) => void): () => void
+}
+
 
 /** メインのウィンドウから別ウィンドウへ送るもの */
 export type PopoutMessage =

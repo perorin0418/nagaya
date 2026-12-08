@@ -47,6 +47,9 @@ export class SessionStore {
     settings: { theme: 'system', font: { ...DEFAULT_FONT }, keepScreen: true },
   }
 
+  /** 保存したとき（セッション一覧などが変わったとき）に呼ぶ */
+  onSaved: (() => void) | null = null
+
   constructor(private readonly file: string) {
     this.load()
   }
@@ -73,6 +76,7 @@ export class SessionStore {
     const tmp = `${this.file}.tmp`
     writeFileSync(tmp, JSON.stringify(this.data, null, 2) + '\n', 'utf8')
     renameSync(tmp, this.file)
+    this.onSaved?.()
   }
 
   layout(): Layout {

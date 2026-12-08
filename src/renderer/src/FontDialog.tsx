@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   DEFAULT_FONT,
-  FONT_SUGGESTIONS,
   fontFamilyCss,
   MAX_FONT_SIZE,
   MIN_FONT_SIZE,
   normalizeFont,
 } from '@shared/font'
 import type { FontSetting } from '@shared/types'
+import { ensureWebFont, WEB_FONTS } from './webfonts'
 
 interface Props {
   initial: FontSetting
@@ -17,17 +17,27 @@ interface Props {
   onSubmit(font: FontSetting): void
 }
 
+/** 「その他」を選んだとき */
+const OTHER = '__other__'
+
 /** 端末のフォントを選ぶダイアログ */
 export function FontDialog({ initial, onPreview, onCancel, onSubmit }: Props) {
   const [family, setFamily] = useState(initial.family)
   const [size, setSize] = useState(String(initial.size))
+  const known = (f: string) => f === '' || WEB_FONTS.some((w) => w.family === f)
+  const [choice, setChoice] = useState(known(initial.family) ? initial.family : OTHER)
   const input = useRef<HTMLInputElement>(null)
   const font = normalizeFont({ family, size: Number(size) })
 
+  function choose(v: string) {
+    setChoice(v)
+    if (v !== OTHER) setFamily(v)
+    else setTimeout(() => input.current?.focus())
+  }
+
   useEffect(() => {
-    input.current?.focus()
-    input.current?.select()
-  }, [])
+    ensureWebFont(font.family)
+  }, [font.family])
 
   useEffect(() => {
     onPreview(font)
@@ -53,21 +63,26 @@ export function FontDialog({ initial, onPreview, onCancel, onSubmit }: Props) {
         <h2>端末のフォント</h2>
         <label>
           <span>フォント</span>
-          <input
-            ref={input}
-            list="font-suggestions"
-            value={family}
-            placeholder="既定（Cascadia Mono, Consolas, BIZ UDGothic …）"
-            onChange={(e) => setFamily(e.target.value)}
-          />
-          <datalist id="font-suggestions">
-            {FONT_SUGGESTIONS.map((f) => (
-              <option key={f} value={f} />
+          <select value={choice} onChange={(e) => choose(e.target.value)}>
+            <option value="">既定（JetBrains Mono ＋ 日本語は BIZ UDGothic）</option>
+            {WEB_FONTS.map((f) => (
+              <option key={f.family} value={f.family}>
+                {f.family}
+                {f.note ? `（${f.note}）` : ''}
+              </option>
             ))}
-          </datalist>
+            <option value={OTHER}>その他（この端末に入っているフォントの名前を入れる）</option>
+          </select>
         </label>
+        {choice === OTHER ? (
+          <label>
+            <span>フォントの名前</span>
+            <input ref={input} value={family} placeholder="例: HackGen Console NF" onChange={(e) => setFamily(e.target.value)} />
+          </label>
+        ) : null}
         <div className="hint">
-          PC に入っているフォントの名前。カンマで区切って複数書ける。入っていない文字は既定のフォントで出る
+          Google Fonts の Web フォントなので、どの端末でも同じに出る（このブラウザだけの設定）。日本語は BIZ UDGothic で出る。
+          「その他」は、このブラウザの端末に入っているフォントだけが使える
         </div>
         <label>
           <span>大きさ（px）</span>
@@ -95,6 +110,7 @@ export function FontDialog({ initial, onPreview, onCancel, onSubmit }: Props) {
             className="reset"
             onClick={() => {
               setFamily(DEFAULT_FONT.family)
+              setChoice(DEFAULT_FONT.family)
               setSize(String(DEFAULT_FONT.size))
             }}
           >

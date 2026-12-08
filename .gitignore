@@ -3,3 +3,5 @@ out/
 dist/
 *.log
 captures/
+dist-web/
+dist-test2/

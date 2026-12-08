@@ -6,6 +6,7 @@ import {
   tabLabel,
   worstState,
   type AgentState,
+  type PcView,
   type SessionConfig,
   type SessionGroup,
 } from '@shared/types'
@@ -14,10 +15,18 @@ import type { ConnEvent } from './terminals'
 const SESSION_MIME = 'application/x-nagaya-session'
 const GROUP_MIME = 'application/x-nagaya-group'
 
-interface Props {
+/** PC（中継機）1 台分（サイドバーのいちばん上の階層） */
+export interface PcSection {
+  pc: PcView
   sections: SidebarSection[]
   /** グループが1つ以上あるか（「グループなし」の見出しを出すか） */
   hasGroups: boolean
+}
+
+interface Props {
+  pcs: PcSection[]
+  onPcMenu(pcId: string): void
+  onTogglePc(pc: PcView): void
   /** タブごとの状態・未読・接続（キーはタブの id） */
   states: Record<string, AgentState>
   unread: Record<string, true>
@@ -25,7 +34,6 @@ interface Props {
   selectedId: string | null
   onSelect(id: string): void
   onNewSession(): void
-  onNewGroup(): void
   onSessionMenu(id: string): void
   onGroupMenu(id: string): void
   onToggleGroup(g: SessionGroup): void
@@ -36,6 +44,11 @@ interface Props {
   /** ダッシュボードを出しているか */
   dashboard: boolean
   onToggleDashboard(): void
+  /** ≡ のメニュー */
+  onAppMenu(): void
+  /** ボードを出しているか */
+  board: boolean
+  onToggleBoard(): void
 }
 
 /** ドロップ先の目印（どの行の上・下か） */
@@ -84,7 +97,8 @@ export function Sidebar(p: Props) {
     window.clearTimeout(hoverTimer.current)
     setHover(null)
   }
-  const hovered = hover ? p.sections.flatMap((x) => x.sessions).find((s) => s.id === hover.id) : undefined
+  const allSections = p.pcs.flatMap((x) => x.sections)
+  const hovered = hover ? allSections.flatMap((x) => x.sessions).find((s) => s.id === hover.id) : undefined
   const [mark, setMark] = useState<DropMark>(null)
   const dragging = (e: DragEvent, mime: string) => e.dataTransfer.types.includes(mime)
 
@@ -107,7 +121,7 @@ export function Sidebar(p: Props) {
   }
 
   /** グループの見出しに落としたとき: セッションならそのグループの最後へ、グループなら並べ替え */
-  function dropOnHeader(e: DragEvent, sec: SidebarSection) {
+  function dropOnHeader(e: DragEvent, sec: SidebarSection, pcSections: SidebarSection[]) {
     setMark(null)
     const sid = e.dataTransfer.getData(SESSION_MIME)
     const gid = e.dataTransfer.getData(GROUP_MIME)
@@ -116,7 +130,7 @@ export function Sidebar(p: Props) {
     if (sid) {
       p.onMoveSession(sid, sec.group?.id ?? null, null)
     } else if (gid && sec.group && gid !== sec.group.id) {
-      const groups = p.sections.flatMap((s) => (s.group ? [s.group] : []))
+      const groups = pcSections.flatMap((s) => (s.group ? [s.group] : []))
       const i = groups.findIndex((g) => g.id === sec.group!.id)
       const beforeId = half(e) === 'before' ? sec.group.id : (groups.slice(i + 1).find((g) => g.id !== gid)?.id ?? null)
       if (beforeId !== gid) p.onMoveGroup(gid, beforeId)
@@ -125,41 +139,58 @@ export function Sidebar(p: Props) {
 
   return (
     <nav className="side">
+      <div className="side-nav">
+        <button
+          className={`nav-item${p.dashboard ? ' on' : ''}`}
+          onClick={p.onToggleDashboard}
+          title="すべてのタブの端末を並べて見る"
+          aria-pressed={p.dashboard}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+            <path
+              d="M2 2.5h5v5h-5z M9 2.5h5v5h-5z M2 9.5h5v4h-5z M9 9.5h5v4h-5z"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.3"
+              strokeLinejoin="round"
+            />
+          </svg>
+          <span>ダッシュボード</span>
+          <kbd>Ctrl+Shift+O</kbd>
+        </button>
+        <button
+          className={`nav-item${p.board ? ' on' : ''}`}
+          onClick={p.onToggleBoard}
+          title="状態ごとの列にカードを並べる"
+          aria-pressed={p.board}
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+            <path
+              d="M2 2.5h3.5v11h-3.5z M6.25 2.5h3.5v7h-3.5z M10.5 2.5h3.5v9h-3.5z"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.3"
+              strokeLinejoin="round"
+            />
+          </svg>
+          <span>ボード</span>
+          <kbd>Ctrl+Shift+K</kbd>
+        </button>
+        <button className="nav-item" onClick={p.onNewSession}>
+          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 3v10 M3 8h10" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+          </svg>
+          <span>新しいセッション</span>
+        </button>
+        <button className="nav-item" onClick={p.onAppMenu}>
+          <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M3 4.5h10 M3 8h10 M3 11.5h10" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+          </svg>
+          <span>メニュー</span>
+        </button>
+      </div>
       <div className="side-head">
         <span>セッション</span>
-        <span className="side-head-buttons">
-          <button
-            className={`icon${p.dashboard ? ' on' : ''}`}
-            onClick={p.onToggleDashboard}
-            title="ダッシュボード（Ctrl+Shift+O）"
-            aria-label="ダッシュボード"
-            aria-pressed={p.dashboard}
-          >
-            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
-              <path
-                d="M2 2.5h5v5h-5z M9 2.5h5v5h-5z M2 9.5h5v4h-5z M9 9.5h5v4h-5z"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.3"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </button>
-          <button className="icon" onClick={p.onNewGroup} title="新しいグループ" aria-label="新しいグループ">
-            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
-              <path
-                d="M1.5 3.5h4l1.5 1.5h7.5v8h-13z M10 7.5v4 M8 9.5h4"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.3"
-                strokeLinejoin="round"
-              />
-            </svg>
-          </button>
-          <button className="icon" onClick={p.onNewSession} title="新しいセッション（Ctrl+Shift+T）" aria-label="新しいセッション">
-            +
-          </button>
-        </span>
       </div>
       <div
         className="side-list"
@@ -173,10 +204,47 @@ export function Sidebar(p: Props) {
           if (id) p.onMoveSession(id, null, null)
         }}
       >
-        {p.sections.map((sec) => {
+        {p.pcs.map((pcSec) => {
+          const { pc } = pcSec
+          const sessions = pcSec.sections.flatMap((x) => x.sessions)
+          const sums = sessions.map((x) => summarize(x, p))
+          const worst = worstState(sums.map((x) => x.state))
+          const blocked = sums.filter((x) => x.state === 'blocked').length
+          return (
+            <div key={pc.id} className={`pc${pc.online ? '' : ' offline'}`}>
+              <div
+                className="pc-head"
+                onClick={() => p.onTogglePc(pc)}
+                onContextMenu={(e) => {
+                  e.preventDefault()
+                  p.onPcMenu(pc.id)
+                }}
+                title={pc.online ? `nagaya ${pc.version}（クリックで開閉・右クリックでメニュー）` : 'つながっていません（右クリックでメニュー）'}
+              >
+                <svg className={`chev${pc.collapsed ? '' : ' open'}`} width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+                  <path d="M3 1.5 6.5 5 3 8.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+                <svg className="pc-icon" width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M2 3h12v8H2z M6 14h4 M8 11v3" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+                </svg>
+                <span className="pc-name">{pc.name}</span>
+                {!pc.online ? (
+                  <span className="pc-state">オフライン</span>
+                ) : pc.incompatible ? (
+                  <span className="pc-state warn">版が違います</span>
+                ) : pc.collapsed ? (
+                  <span className="group-sum">
+                    {worst !== 'unknown' ? <span className={`dot ${worst}`} /> : null}
+                    {blocked > 0 ? `確認待ち ${blocked}` : sessions.length}
+                  </span>
+                ) : null}
+              </div>
+              {pc.collapsed || !pc.online ? null : (
+                <div className="pc-body">
+        {pcSec.sections.map((sec) => {
           const key = sec.group?.id ?? '__none__'
           const collapsed = sec.group?.collapsed ?? false
-          const showHeader = sec.group !== null || p.hasGroups
+          const showHeader = sec.group !== null || pcSec.hasGroups
           const sums = sec.sessions.map((s) => summarize(s, p))
           const worst = worstState(sums.map((x) => x.state))
           const blocked = sums.filter((x) => x.state === 'blocked').length
@@ -208,7 +276,7 @@ export function Sidebar(p: Props) {
                     }
                   }}
                   onDragLeave={() => setMark(null)}
-                  onDrop={(e) => dropOnHeader(e, sec)}
+                  onDrop={(e) => dropOnHeader(e, sec, pcSec.sections)}
                   onClick={() => sec.group && p.onToggleGroup(sec.group)}
                   onContextMenu={(e) => {
                     e.preventDefault()
@@ -281,6 +349,23 @@ export function Sidebar(p: Props) {
             </div>
           )
         })}
+                  {sessions.length === 0 && !pcSec.hasGroups ? <div className="group-empty">セッションはまだありません</div> : null}
+                </div>
+              )}
+            </div>
+          )
+        })}
+        {p.pcs.length === 0 ? (
+          <div className="pc-searching">
+            <div className="auth-spinner" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+            </div>
+            つながっている PC を探しています…
+            <small>PC の nagaya がタスクトレイで動いていて、「ブラウザからの接続を受け付ける」がオンになっているか確かめてください</small>
+          </div>
+        ) : null}
       </div>
       {p.ruleErrors.length > 0 ? (
         <div className="rule-errors" title={p.ruleErrors.join('\n')}>

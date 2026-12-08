@@ -3,13 +3,16 @@
  */
 import type { FontSetting } from './types'
 
-/** 既定のフォント。指定したフォントにない文字（日本語など）もこれで出す */
+/**
+ * 既定のフォント。指定したフォントにない文字（日本語など）もこれで出す。
+ * ブラウザ版では JetBrains Mono と BIZ UDGothic を Web フォント（Google Fonts）で読み込むので、どの端末でも同じに出る
+ */
 export const DEFAULT_FONT_STACK = [
+  '"JetBrains Mono"',
+  '"BIZ UDGothic"',
   '"Cascadia Mono"',
   'Consolas',
-  '"BIZ UDGothic"',
   '"MS Gothic"',
-  '"Noto Sans Mono CJK JP"',
   'ui-monospace',
   'monospace',
 ]

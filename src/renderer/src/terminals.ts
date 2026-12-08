@@ -1,36 +1,40 @@
 /**
- * タブごとの xterm.js を React の外で持つ（id はタブの id）。
- * 選択を切り替えても端末と PTY は生かしたまま、表示だけを切り替える。
- * 状態の判定もここで行う（非表示のセッションも判定を続ける）。
+ * タブごとの xterm.js を React の外で持つ（id はタブの id）。ブラウザ版。
+ * 端末の中身は PC の nagaya（中継機）から届く画面と出力を出すだけで、打った文字は PC に送る。
+ * プロセス・状態の判定・自動再接続は PC が受け持つ（状態は PC から届く）。
+ *
+ * 画面と出力が届くのは、見ているタブ（App が reportSelected で知らせる。ダッシュボードなら全部）だけ。
+ * 見ていないタブの端末は古いままで、見始めたときに PC から画面が届いて描き直す。
  */
 import { FitAddon } from '@xterm/addon-fit'
-import { SerializeAddon } from '@xterm/addon-serialize'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebLinksAddon } from '@xterm/addon-web-links'
-import { Terminal, type IMarker } from '@xterm/xterm'
+import { Terminal } from '@xterm/xterm'
 import type { TerminalMenuAction } from '@shared/api'
+import { compileRuleSet, type DetectResult } from '@shared/detect'
 import { DEFAULT_FONT, fontFamilyCss } from '@shared/font'
-import { decodeOsc52 } from '@shared/osc52'
-import { compileRuleSet, detect, Stabilizer, type CompiledRuleSet, type DetectResult } from '@shared/detect'
-import {
-  SSH_CONNECTION_ERROR,
-  type AgentState,
-  type FontSetting,
-  type RulesPayload,
-  type SavedScreen,
-  type TabConfig,
-} from '@shared/types'
-import { darkQuery, termTheme } from './termTheme'
+import type { StreamAction, TabStatus } from '@shared/remote/protocol'
+import type { AgentState, FontSetting, RulesPayload, TabConfig } from '@shared/types'
+import { showMenu } from './menu'
+import { onThemeChange, termTheme } from './termTheme'
+import { ensureWebFont, onWebFontLoaded } from './webfonts'
 
-const api = window.nagaya
 const isMac = navigator.platform.toLowerCase().includes('mac')
-const DETECT_INTERVAL_MS = 200
-/** 再接続までの待ち時間（秒）。回数が増えるほど長くし、最後の値で繰り返す */
-const RECONNECT_DELAYS = [2, 5, 10, 20, 30]
-/** これより長くつながっていたら、再接続の回数を数え直す */
-const RECONNECT_RESET_MS = 60_000
+/** 判定の詳細を出しているあいだ、PC に聞き直す間隔 */
+const EXPLAIN_INTERVAL_MS = 1000
 
-const theme = termTheme
+/** PC の nagaya とのやり取り（web/link.ts の PcLink） */
+export interface TerminalLink {
+  setWatched(tabs: string[]): void
+  input(tab: string, data: string): void
+  requestSize(tab: string, cols: number, rows: number): void
+  forgetSize(tab: string): void
+  restart(tab: string): Promise<void>
+  explain(tab: string): Promise<DetectResult | null>
+  statusOf(tab: string): TabStatus | undefined
+  clipboardWrite(text: string): void
+  clipboardRead(): Promise<string>
+}
 
 /** 端末の中のプロセスの状態 */
 export type ConnStatus = 'running' | 'exited' | 'reconnecting'
@@ -49,34 +53,18 @@ interface Entry {
   cfg: TabConfig
   term: Terminal
   fit: FitAddon
-  serialize: SerializeAddon
   el: HTMLDivElement
-  running: boolean
-  dirty: boolean
-  stabilizer: Stabilizer
-  last: DetectResult | null
   observer: ResizeObserver
-  /** 最後に起動した時刻（再接続の回数を数え直すため） */
-  startedAt: number
-  attempt: number
-  reconnectTimer: number | null
-  /** 前回の表示を戻している最中か（終わるまで起動しない） */
-  restoring: boolean
-  /**
-   * 戻した前回の表示の、次の行。これより上は判定に使わない（前回の確認待ちの画面などで誤判定しないように）。
-   * スクロールバックから押し出されると isDisposed になり、そのときは全部を判定に使う
-   */
-  floor: IMarker | null
-  /** 別ウィンドウで開いているか（このウィンドウでは隠し、大きさは別ウィンドウに合わせる） */
-  popped: boolean
-  /** 別ウィンドウに開いた時点の表示を送るまで、その後に書いたものを溜めておく */
-  pending: string[] | null
   /** 表示が変わるたびに増える数（ダッシュボードが、変わったカードだけ描き直すため） */
   rev: number
   /** いつもの置き場（タブの TerminalSlot） */
   home: HTMLElement
   /** ダッシュボードに貸し出しているか（そのあいだは home に戻さない） */
   borrowed: boolean
+  /** PC から画面が届いたか（届くまでは大きさを求めない） */
+  synced: boolean
+  /** PC の端末の大きさに合わせて出しているか（ほかのブラウザが大きさを変えたとき）。触ると、この画面の大きさを求め直す */
+  foreignSize: boolean
 }
 
 /** 端末の右クリックメニューで選ばれた、分割の操作（App が処理する） */
@@ -88,7 +76,6 @@ export interface PaneMenuEvent {
 export interface PopoutEvent {
   id: string
   popped: boolean
-  /** 別ウィンドウが前面にあるか */
   focused: boolean
 }
 
@@ -99,169 +86,102 @@ export interface StateEvent {
 
 type Listener<T> = (v: T) => void
 
-/** リンクをブラウザで開く（メイン側の setWindowOpenHandler が既定のブラウザに渡す） */
+/** 端末が自分で返す答え（カーソルの位置・端末の種類など）。PC の端末が答えるので、ブラウザからは送らない */
+const TERMINAL_REPLY = /^(\x1b\[\??[\d;]*[Rcn]|\x1b\[>[\d;]*c|\x1b\[\?[\d;]*u|\x1bP[\s\S]*\x1b\\|\x1b\][\s\S]*(\x07|\x1b\\)|\x1b\[[\d;]*t)$/
+
+/** リンクをブラウザの新しいタブで開く */
 function openLink(uri: string): void {
-  window.open(uri)
+  window.open(uri, '_blank', 'noopener')
 }
 
 class TerminalManager {
   private entries = new Map<string, Entry>()
-  private ruleSets = new Map<string, CompiledRuleSet>()
+  private link: TerminalLink | null = null
+  private states = new Map<string, AgentState>()
+  private conns = new Map<string, ConnEvent>()
   private ruleErrors: string[] = []
+  private agentNames: string[] = []
   private stateListeners = new Set<Listener<StateEvent>>()
-  private detailListeners = new Set<Listener<{ id: string; result: DetectResult | null }>>()
   private connListeners = new Set<Listener<ConnEvent>>()
   private paneMenuListeners = new Set<Listener<PaneMenuEvent>>()
-  private explainId: string | null = null
   private font: FontSetting = { ...DEFAULT_FONT }
+  /** 最後にキーボードの入力先になったタブ（スマホのキーの列の送り先） */
+  private lastFocused: string | null = null
 
   constructor() {
-    api.onPtyData((id, data) => {
-      const e = this.entries.get(id)
-      if (!e) return
-      this.write(e, data, () => {
-        e.dirty = true
-        e.rev++
-      })
+    onThemeChange(() => {
+      for (const e of this.entries.values()) e.term.options.theme = termTheme()
     })
-    api.onPtyExit(({ id, exitCode }) => this.onExit(id, exitCode))
-    darkQuery.addEventListener('change', () => {
-      for (const e of this.entries.values()) e.term.options.theme = theme()
-    })
-    setInterval(() => this.tick(), DETECT_INTERVAL_MS)
-    api.onCollectScreens(() => this.serializeAll())
-    api.onPopoutOpened((id) => this.popoutOpened(id))
-    api.onPopoutClosed((id) => this.popoutClosed(id))
-    api.onPopoutInput((id, data) => {
-      const e = this.entries.get(id)
-      // このウィンドウで打ったのと同じ扱いにする（Enter で起動し直す・再接続なども効く）
-      if (e?.popped) e.term.input(data, true)
-    })
-    api.onPopoutResize((id, cols, rows) => {
-      const e = this.entries.get(id)
-      if (!e?.popped || (e.term.cols === cols && e.term.rows === rows)) return
-      e.term.resize(cols, rows)
-      if (e.running) api.ptyResize(id, cols, rows)
-      e.dirty = true
-    })
-    api.onPopoutFocus((id, focused) => {
-      if (focused) this.popoutFocused.add(id)
-      else this.popoutFocused.delete(id)
-      this.popoutListeners.forEach((l) => l({ id, popped: this.entries.get(id)?.popped ?? false, focused }))
+    // Web フォントを読み終えたら、文字の大きさを測り直す（同じ値を入れ直しても測り直さないので、いったん変える）
+    onWebFontLoaded(() => {
+      const css = fontFamilyCss(this.font.family)
+      for (const e of this.entries.values()) {
+        e.term.options.fontFamily = `${css}, monospace`
+        e.term.options.fontFamily = css
+        this.fitEntry(e)
+      }
     })
   }
 
-  /** 端末に書く。別ウィンドウで開いていれば、そちらにも送る */
-  private write(e: Entry, data: string, cb?: () => void): void {
-    e.term.write(data, cb)
-    this.relay(e, data)
+  /** PC とのやり取りを使い始める（App を出す前に呼ぶ） */
+  connect(link: TerminalLink): void {
+    this.link = link
   }
 
-  private relay(e: Entry, data: string): void {
-    if (!e.popped) return
-    if (e.pending) e.pending.push(data)
-    else api.popoutRelay(e.id, { type: 'data', data })
+  // ---- PC から ----
+
+  /** タブの状態・プロセスの状態が届いた */
+  applyStatus(s: TabStatus): void {
+    const prevState = this.states.get(s.tab)
+    const state = s.conn === 'running' ? s.state : 'unknown'
+    if (prevState !== state) {
+      this.states.set(s.tab, state)
+      this.stateListeners.forEach((l) => l({ id: s.tab, state }))
+    }
+    const ev: ConnEvent = { id: s.tab, status: s.conn, attempt: s.attempt, delaySec: s.delaySec }
+    const prev = this.conns.get(s.tab)
+    if (!prev || prev.status !== ev.status || prev.attempt !== ev.attempt) {
+      this.conns.set(s.tab, ev)
+      this.connListeners.forEach((l) => l(ev))
+    }
   }
 
-  // ---- 別ウィンドウ ----
-
-  private popoutFocused = new Set<string>()
-  private popoutListeners = new Set<Listener<PopoutEvent>>()
-
-  private popoutOpened(id: string): void {
-    const e = this.entries.get(id)
+  /** 画面・出力・大きさの変化が届いた */
+  applyStream(tab: string, actions: StreamAction[]): void {
+    const e = this.entries.get(tab)
     if (!e) return
-    e.popped = true
-    // 今までに書いたものが反映されてから、その時点の表示を送る。それまでに書いたものは pending に溜めて後から送る
-    const pending: string[] = []
-    e.pending = pending
-    e.term.write('', () => {
-      if (e.pending !== pending) return
-      api.popoutRelay(id, { type: 'snapshot', data: e.serialize.serialize(), cols: e.term.cols, rows: e.term.rows })
-      for (const data of pending) api.popoutRelay(id, { type: 'data', data })
-      e.pending = null
-    })
-    this.popoutListeners.forEach((l) => l({ id, popped: true, focused: false }))
-  }
-
-  private popoutClosed(id: string): void {
-    this.popoutFocused.delete(id)
-    const e = this.entries.get(id)
-    if (!e) return
-    e.popped = false
-    e.pending = null
-    this.fitEntry(e) // このウィンドウの大きさに戻す
-    this.popoutListeners.forEach((l) => l({ id, popped: false, focused: false }))
-  }
-
-  /** 別ウィンドウで開いた・閉じた・前面に来たとき */
-  onPopout(l: Listener<PopoutEvent>): () => void {
-    this.popoutListeners.add(l)
-    return () => this.popoutListeners.delete(l)
-  }
-
-  isPopped(id: string): boolean {
-    return this.entries.get(id)?.popped ?? false
-  }
-
-  /** 別ウィンドウで開いていて、そのウィンドウが前面にあるか */
-  isPopoutFocused(id: string): boolean {
-    return this.popoutFocused.has(id)
-  }
-
-  // ---- 終了したときの表示を残す・戻す ----
-
-  /** すべての端末の表示を書き出す（終了する前にメインから呼ばれる） */
-  private serializeAll(): { id: string; data: string }[] {
-    const out: { id: string; data: string }[] = []
-    for (const e of this.entries.values()) {
-      try {
-        // 代替画面（vim など）とモード（マウス操作など）は戻さない。戻すのは見た目だけ
-        out.push({ id: e.id, data: e.serialize.serialize({ excludeAltBuffer: true, excludeModes: true }) })
-      } catch {
-        // 1枚書き出せなくても、ほかのタブは残す
+    for (const a of actions) {
+      if (a.type === 'reset') {
+        e.synced = false
+        e.term.reset()
+        if (e.term.cols !== a.cols || e.term.rows !== a.rows) e.term.resize(a.cols, a.rows)
+        e.term.write(a.data, () => {
+          e.synced = true
+          e.rev++
+          // この画面の大きさにしてもらう
+          this.link?.forgetSize(tab)
+          this.fitEntry(e)
+        })
+      } else if (a.type === 'write') {
+        e.term.write(a.data, () => e.rev++)
+      } else if (a.type === 'resize') {
+        if (e.term.cols !== a.cols || e.term.rows !== a.rows) {
+          e.term.resize(a.cols, a.rows)
+          // ほかのブラウザが大きさを変えた（こちらで触ったら、この画面の大きさを求め直す）
+          const want = this.proposed(e)
+          e.foreignSize = !!want && (want.cols !== a.cols || want.rows !== a.rows)
+          if (e.foreignSize) this.link?.forgetSize(tab)
+        }
       }
     }
-    return out
-  }
-
-  /** 前回の表示を戻してから、プロセスを起動する */
-  private async restoreThenStart(e: Entry): Promise<void> {
-    e.restoring = true
-    try {
-      const saved = await api.loadSavedScreen(e.id).catch(() => null)
-      if (saved && this.entries.get(e.id) === e) await this.restoreScreen(e, saved)
-    } finally {
-      e.restoring = false
-    }
-    if (this.entries.get(e.id) === e) await this.start(e.id)
-  }
-
-  private restoreScreen(e: Entry, saved: SavedScreen): Promise<void> {
-    return new Promise((resolve) => {
-      this.write(e, saved.data, () => {
-        // カーソルを、戻した表示の最後の行の次へ動かす（途中に残っていると、新しい出力が前回の表示を上書きする）
-        const buf = e.term.buffer.active
-        let last = buf.length - 1
-        while (last >= 0 && (buf.getLine(last)?.translateToString(true).trim() ?? '') === '') last--
-        const row = last - buf.baseY
-        const move = row >= 0 ? `\x1b[${row + 1};1H\r\n` : '\x1b[H'
-        const at = new Date(saved.savedAt).toLocaleString('ja-JP', { dateStyle: 'short', timeStyle: 'short' })
-        this.write(e, `\x1b[0m${move}\x1b[2m── ここまで前回の表示（${at} に終了）──\x1b[0m\r\n`, () => {
-          e.floor?.dispose()
-          e.floor = e.term.registerMarker(0) ?? null
-          resolve()
-        })
-      })
-    })
   }
 
   // ---- フォント ----
 
-  /** 端末のフォントを変える（開いている端末すべてに効く。桁数・行数も合わせ直す） */
   setFont(font: FontSetting): void {
     if (font.family === this.font.family && font.size === this.font.size) return
     this.font = { ...font }
+    ensureWebFont(font.family)
     for (const e of this.entries.values()) {
       e.term.options.fontFamily = fontFamilyCss(font.family)
       e.term.options.fontSize = font.size
@@ -269,25 +189,21 @@ class TerminalManager {
     }
   }
 
-  // ---- ルール ----
+  // ---- ルール（判定は PC が行う。ここではルールの名前とエラーだけ持つ） ----
 
   setRules(p: RulesPayload): void {
     const errors = [...p.errors]
-    const next = new Map<string, CompiledRuleSet>()
+    const names: string[] = []
     for (const raw of p.ruleSets) {
       try {
-        next.set(raw.agent, compileRuleSet(raw, raw.agent))
+        compileRuleSet(raw, raw.agent)
+        names.push(raw.agent)
       } catch (e) {
         errors.push((e as Error).message)
       }
     }
-    this.ruleSets = next
     this.ruleErrors = errors
-    // 安定化の時間もルールに合わせて更新し、全セッションを判定し直す
-    for (const e of this.entries.values()) {
-      e.stabilizer.stableMs = next.get(e.cfg.agent)?.stableMs ?? 500
-      e.dirty = true
-    }
+    this.agentNames = names
   }
 
   get errors(): string[] {
@@ -295,76 +211,29 @@ class TerminalManager {
   }
 
   get agents(): string[] {
-    return [...this.ruleSets.keys()]
+    return this.agentNames
   }
 
-  // ---- 終了と再接続 ----
+  // ---- 見ているタブ ----
 
-  private onExit(id: string, exitCode: number): void {
-    const e = this.entries.get(id)
-    if (!e) return
-    e.running = false
-    // 終わったプロセスの状態（確認待ちなど）を残さない
-    e.stabilizer.reset()
-    e.last = null
-    this.emitState(id, 'unknown')
-    if (e.cfg.autoReconnect && exitCode === SSH_CONNECTION_ERROR) {
-      if (performance.now() - e.startedAt > RECONNECT_RESET_MS) e.attempt = 0
-      this.scheduleReconnect(e)
-      return
+  /** 画面に出ているタブ（ダッシュボードならすべて）。PC にはこれらの画面と出力だけを送ってもらう */
+  setVisible(ids: string[]): void {
+    this.link?.setWatched(ids)
+    for (const id of ids) {
+      const e = this.entries.get(id)
+      if (e) this.fitEntry(e)
     }
-    this.write(e, `\r\n\x1b[2m[プロセスが終了しました（終了コード ${exitCode}）。Enter で起動し直します]\x1b[0m\r\n`)
-    this.emitConn({ id, status: 'exited' })
-  }
-
-  private scheduleReconnect(e: Entry): void {
-    const delaySec = RECONNECT_DELAYS[Math.min(e.attempt, RECONNECT_DELAYS.length - 1)]
-    e.attempt++
-    this.write(e, 
-      `\r\n\x1b[33m[接続が切れました（終了コード ${SSH_CONNECTION_ERROR}）。${delaySec} 秒後に再接続します（${e.attempt} 回目）。` +
-        `Enter ですぐに再接続、Esc で中止]\x1b[0m\r\n`,
-    )
-    this.clearReconnect(e)
-    e.reconnectTimer = window.setTimeout(() => {
-      e.reconnectTimer = null
-      void this.reconnect(e.id)
-    }, delaySec * 1000)
-    this.emitConn({ id: e.id, status: 'reconnecting', attempt: e.attempt, delaySec })
-  }
-
-  private clearReconnect(e: Entry): void {
-    if (e.reconnectTimer !== null) window.clearTimeout(e.reconnectTimer)
-    e.reconnectTimer = null
-  }
-
-  /** 再接続する（画面は消さずに続ける） */
-  async reconnect(id: string): Promise<void> {
-    const e = this.entries.get(id)
-    if (!e || e.running) return
-    this.clearReconnect(e)
-    this.write(e, '\x1b[2m[再接続します…]\x1b[0m\r\n')
-    await this.spawn(e, true)
-  }
-
-  /** 再接続の待ちをやめる */
-  cancelReconnect(id: string): void {
-    const e = this.entries.get(id)
-    if (!e || e.reconnectTimer === null) return
-    this.clearReconnect(e)
-    e.attempt = 0
-    this.write(e, '\x1b[2m[再接続をやめました。Enter で起動し直します]\x1b[0m\r\n')
-    this.emitConn({ id, status: 'exited' })
   }
 
   // ---- 端末 ----
 
-  /** 端末を作って container に置き、PTY を起動する（作成済みなら置き直すだけ） */
+  /** 端末を作って container に置く（作成済みなら置き直すだけ） */
   attach(cfg: TabConfig, container: HTMLElement): void {
     const id = cfg.id
-    let e = this.entries.get(id)
-    if (e) {
-      e.home = container
-      if (!e.borrowed && e.el.parentElement !== container) container.appendChild(e.el)
+    const found = this.entries.get(id)
+    if (found) {
+      found.home = container
+      if (!found.borrowed && found.el.parentElement !== container) container.appendChild(found.el)
       return
     }
     const el = document.createElement('div')
@@ -377,69 +246,45 @@ class TerminalManager {
       cursorBlink: true,
       scrollback: 5000,
       allowProposedApi: true,
-      theme: theme(),
+      theme: termTheme(),
       macOptionIsMeta: true,
-      // OSC 8 のハイパーリンク（既定の処理は空のウィンドウを開いてから移るため、ブラウザに URL が渡らない）
       linkHandler: { activate: (_e, uri) => openLink(uri) },
     })
     const fit = new FitAddon()
     term.loadAddon(fit)
-    const serialize = new SerializeAddon()
-    term.loadAddon(serialize)
     term.loadAddon(new Unicode11Addon())
-    term.loadAddon(new WebLinksAddon((_e, uri) => openLink(uri))) // 文字のままの URL もクリックで開く
+    term.loadAddon(new WebLinksAddon((_e, uri) => openLink(uri)))
     term.unicode.activeVersion = '11' // 日本語・絵文字の幅を Claude Code の想定に合わせる
     term.open(el)
+    term.write('\x1b[2m画面を受け取っています…\x1b[0m')
 
     const entry: Entry = {
       id,
       cfg,
       term,
       fit,
-      serialize,
       el,
-      running: false,
-      dirty: false,
-      stabilizer: new Stabilizer(this.ruleSets.get(cfg.agent)?.stableMs ?? 500),
-      last: null,
       observer: new ResizeObserver(() => this.fitEntry(entry)),
-      startedAt: 0,
-      attempt: 0,
-      reconnectTimer: null,
-      restoring: false,
-      floor: null,
-      popped: false,
-      pending: null,
       rev: 0,
       home: container,
       borrowed: false,
+      synced: false,
+      foreignSize: false,
     }
     this.entries.set(id, entry)
     entry.observer.observe(el)
 
     term.onData((data) => {
-      if (entry.running) {
-        api.ptyWrite(id, data)
-      } else if (entry.reconnectTimer !== null) {
-        // 再接続の待ち中: Enter ですぐ再接続、Esc で中止
-        if (data === '\r') void this.reconnect(id)
-        else if (data === '\x1b') this.cancelReconnect(id)
-      } else if (data === '\r' && !entry.restoring) {
-        void this.start(id)
-      }
+      // 端末が自分で返す答えは送らない（PC の端末が答える）
+      if (TERMINAL_REPLY.test(data)) return
+      this.reclaimSize(entry)
+      this.link?.input(id, data)
     })
+    term.onBinary((data) => this.link?.input(id, data))
     term.attachCustomKeyEventHandler((ev) => this.handleKey(entry, ev))
-    // OSC 52（クリップボードへの書き込み）: Claude Code などマウス操作を受け取るアプリは、
-    // 自分で選択した範囲をこれで送ってくる。書き込みだけ受け、読み出し（?）には応じない
-    term.parser.registerOscHandler(52, (data) => {
-      const text = decodeOsc52(data)
-      if (text !== null) api.clipboardWrite(text)
-      return true
-    })
-    // 選択しただけでコピーする。ドラッグは端末の外で離すこともあるので、離したのは window で受ける。
-    // ダブルクリックの単語の選択は mouseup の後に決まるので dblclick でも受ける
+    // 選択しただけでコピーする
     const copySelection = (): void => {
-      if (term.hasSelection()) api.clipboardWrite(term.getSelection())
+      if (term.hasSelection()) this.link?.clipboardWrite(term.getSelection())
     }
     el.addEventListener('mousedown', (ev) => {
       if (ev.button !== 0) return
@@ -451,48 +296,56 @@ class TerminalManager {
       ev.preventDefault()
       void this.contextMenu(entry)
     })
+    term.textarea?.addEventListener('focus', () => {
+      this.lastFocused = id
+      this.reclaimSize(entry)
+    })
 
+    // 状態がすでに届いていれば出す
+    const st = this.link?.statusOf(id)
+    if (st) this.applyStatus(st)
     this.fitEntry(entry)
-    void this.restoreThenStart(entry)
   }
 
   private handleKey(e: Entry, ev: KeyboardEvent): boolean {
     if (ev.type !== 'keydown') return true
-    if (isMac) return true // macOS は Cmd+C / Cmd+V を編集メニューに任せる
     const key = ev.key.toLowerCase()
-    if (ev.ctrlKey && !ev.altKey) {
+    const mod = isMac ? ev.metaKey : ev.ctrlKey
+    if (mod && !ev.altKey) {
       // Ctrl+C: 選択があればコピー、なければそのまま ^C を送る
       if (key === 'c' && (e.term.hasSelection() || ev.shiftKey)) {
         if (e.term.hasSelection()) {
-          api.clipboardWrite(e.term.getSelection())
+          this.link?.clipboardWrite(e.term.getSelection())
           e.term.clearSelection()
         }
         ev.preventDefault()
         return false
       }
-      // Ctrl+V / Ctrl+Shift+V: 貼り付け
-      if (key === 'v') {
-        ev.preventDefault()
-        void this.paste(e)
-        return false
-      }
+      // Ctrl+V はブラウザの貼り付け（paste イベント）に任せる（xterm.js がブラケットペーストで送る）
+      if (key === 'v') return false
     }
     // Shift+Enter: Claude Code の入力欄で改行する（ESC + CR を送る）
     if (key === 'enter' && ev.shiftKey && !ev.ctrlKey && !ev.altKey) {
       ev.preventDefault()
-      if (e.running) api.ptyWrite(e.id, '\x1b\r')
+      this.link?.input(e.id, '\x1b\r')
       return false
     }
     return true
   }
 
   private async contextMenu(e: Entry): Promise<void> {
-    // メニューを出しているあいだに選択が変わることがあるので、先に取っておく
     const selection = e.term.hasSelection() ? e.term.getSelection() : ''
-    const action = await api.terminalMenu(e.id, selection !== '')
+    const action = await showMenu<NonNullable<TerminalMenuAction>>([
+      { label: 'コピー', enabled: selection !== '', value: { type: 'copy' } },
+      { label: '貼り付け', value: { type: 'paste' } },
+      { separator: true },
+      { label: '右に分割…', value: { type: 'split', dir: 'row' } },
+      { label: '下に分割…', value: { type: 'split', dir: 'column' } },
+      { label: '分割から外す（別のタブにする）', value: { type: 'unsplit' } },
+    ])
     if (!action) return
     if (action.type === 'copy') {
-      if (selection) api.clipboardWrite(selection)
+      if (selection) this.link?.clipboardWrite(selection)
       e.term.clearSelection()
       e.term.focus()
     } else if (action.type === 'paste') {
@@ -510,91 +363,69 @@ class TerminalManager {
   }
 
   private async paste(e: Entry): Promise<void> {
-    const text = await api.clipboardRead()
+    const text = await (this.link?.clipboardRead() ?? Promise.resolve('')).catch(() => '')
     if (text) e.term.paste(text) // ブラケットペーストに対応した形で送られる
   }
 
+  /** 置き場に入る桁数・行数 */
+  private proposed(e: Entry): { cols: number; rows: number } | null {
+    if (e.el.clientWidth === 0 || e.el.clientHeight === 0) return null
+    const d = e.fit.proposeDimensions()
+    if (!d || !Number.isFinite(d.cols) || !Number.isFinite(d.rows)) return null
+    return { cols: Math.max(20, d.cols), rows: Math.max(5, d.rows) }
+  }
+
+  /** 置き場の大きさに合わせ、見ているタブなら PC の端末もその大きさにしてもらう */
   private fitEntry(e: Entry): void {
-    if (e.popped) return // 大きさは別ウィンドウに合わせる
-    if (e.el.clientWidth === 0 || e.el.clientHeight === 0) return
-    const before = `${e.term.cols}x${e.term.rows}`
-    try {
-      e.fit.fit()
-    } catch {
-      return
-    }
-    if (`${e.term.cols}x${e.term.rows}` !== before && e.running) api.ptyResize(e.id, e.term.cols, e.term.rows)
+    const want = this.proposed(e)
+    if (!want || e.foreignSize) return
+    if (e.term.cols !== want.cols || e.term.rows !== want.rows) e.term.resize(want.cols, want.rows)
+    if (e.synced) this.link?.requestSize(e.id, want.cols, want.rows)
   }
 
-  /** 起動する（再接続の回数も数え直す） */
-  async start(id: string): Promise<void> {
-    const e = this.entries.get(id)
-    if (!e) return
-    this.clearReconnect(e)
-    e.attempt = 0
-    await this.spawn(e, false)
-  }
-
-  private async spawn(e: Entry, reconnect: boolean): Promise<void> {
+  /** ほかのブラウザに合わせた大きさを、この画面の大きさに戻してもらう（このブラウザで触ったとき） */
+  private reclaimSize(e: Entry): void {
+    if (!e.foreignSize) return
+    e.foreignSize = false
     this.fitEntry(e)
-    e.stabilizer.reset()
-    this.emitState(e.id, 'unknown')
-    e.startedAt = performance.now()
-    // 起動を待つあいだに来た端末の問い合わせ（ConPTY のカーソル位置など）にも答えられるよう、先に動いていることにする
-    e.running = true
-    const r = await api.ptyStart(e.id, e.term.cols, e.term.rows, reconnect)
-    if (r.ok) {
-      this.emitConn({ id: e.id, status: 'running' })
-    } else {
-      e.running = false
-      this.write(e, `\r\n\x1b[31m起動できませんでした: ${r.error ?? ''}\x1b[0m\r\n\x1b[2m[Enter で再試行します]\x1b[0m\r\n`)
-      this.emitConn({ id: e.id, status: 'exited' })
-    }
   }
 
   async restart(id: string): Promise<void> {
     const e = this.entries.get(id)
-    if (!e) return
-    api.ptyKill(id)
-    e.running = false
-    e.term.reset()
-    e.rev++
-    this.relay(e, '\x1bc') // 別ウィンドウの端末も消す
-    e.floor?.dispose()
-    e.floor = null
-    await this.start(id)
+    if (e) {
+      e.term.reset()
+      e.rev++
+    }
+    await this.link?.restart(id)
   }
 
-  /** タブの設定が変わったとき（ルール・自動再接続など） */
+  /** タブの設定が変わったとき（ブラウザ版では PC が受け持つので、持っておくだけ） */
   updateConfig(cfg: TabConfig): void {
     const e = this.entries.get(cfg.id)
-    if (!e) return
-    e.cfg = cfg
-    e.stabilizer.stableMs = this.ruleSets.get(cfg.agent)?.stableMs ?? 500
-    e.dirty = true
-    if (!cfg.autoReconnect && e.reconnectTimer !== null) this.cancelReconnect(cfg.id)
+    if (e) e.cfg = cfg
   }
 
   focus(id: string): void {
     const e = this.entries.get(id)
-    if (!e || e.popped) return // 別ウィンドウで開いているあいだは、このウィンドウで打たせない
+    if (!e) return
     this.fitEntry(e)
     e.term.focus()
+    this.lastFocused = id
   }
 
   dispose(id: string): void {
     const e = this.entries.get(id)
     if (!e) return
-    this.clearReconnect(e)
     e.observer.disconnect()
     e.term.dispose()
     e.el.remove()
     this.entries.delete(id)
-    api.ptyKill(id)
+    this.states.delete(id)
+    this.conns.delete(id)
   }
 
   isRunning(id: string): boolean {
-    return this.entries.get(id)?.running ?? false
+    return (this.conns.get(id)?.status ?? 'exited') === 'running'
   }
 
   // ---- 画面と判定 ----
@@ -609,42 +440,9 @@ class TerminalManager {
     return out
   }
 
-  /** 判定に使う行（今の画面のうち、戻した前回の表示の行は空にする） */
-  private detectLines(e: Entry): string[] {
-    const lines = this.screenLines(e.id)
-    const floor = e.floor && !e.floor.isDisposed ? e.floor.line : -1
-    if (floor < 0) return lines
-    const base = e.term.buffer.active.baseY
-    return lines.map((l, i) => (base + i < floor ? '' : l))
-  }
-
-  private tick(): void {
-    const now = performance.now()
-    for (const e of this.entries.values()) {
-      if (!e.dirty && !e.stabilizer.pending) continue
-      if (e.dirty) {
-        e.dirty = false
-        const rs = this.ruleSets.get(e.cfg.agent)
-        e.last = rs ? detect(this.detectLines(e), rs) : null
-        if (this.explainId === e.id) this.detailListeners.forEach((l) => l({ id: e.id, result: e.last }))
-      }
-      const changed = e.stabilizer.push(e.last?.state ?? 'unknown', now)
-      if (changed) this.emitState(e.id, changed)
-    }
-  }
-
-  private emitState(id: string, state: AgentState): void {
-    api.reportState(id, state)
-    this.stateListeners.forEach((l) => l({ id, state }))
-  }
-
   onState(l: Listener<StateEvent>): () => void {
     this.stateListeners.add(l)
     return () => this.stateListeners.delete(l)
-  }
-
-  private emitConn(ev: ConnEvent): void {
-    this.connListeners.forEach((l) => l(ev))
   }
 
   onConn(l: Listener<ConnEvent>): () => void {
@@ -652,28 +450,31 @@ class TerminalManager {
     return () => this.connListeners.delete(l)
   }
 
-  /** 判定の詳細を受け取る（id のセッションだけ。null で止める） */
+  /** 判定の詳細を受け取る（PC に定期的に聞く。戻り値で止める） */
   explain(id: string | null, l: Listener<{ id: string; result: DetectResult | null }>): () => void {
-    this.explainId = id
-    this.detailListeners.add(l)
-    const e = id ? this.entries.get(id) : undefined
-    if (e) {
-      const rs = this.ruleSets.get(e.cfg.agent)
-      e.last = rs ? detect(this.detectLines(e), rs) : null
-      l({ id: e.id, result: e.last })
+    if (!id) return () => undefined
+    let stopped = false
+    const ask = (): void => {
+      void this.link
+        ?.explain(id)
+        .then((result) => {
+          if (!stopped) l({ id, result })
+        })
+        .catch(() => undefined)
     }
+    ask()
+    const timer = window.setInterval(ask, EXPLAIN_INTERVAL_MS)
     return () => {
-      this.detailListeners.delete(l)
-      if (this.explainId === id) this.explainId = null
+      stopped = true
+      window.clearInterval(timer)
     }
   }
 
   // ---- ダッシュボード ----
 
-  /** 今の画面（戻した前回の表示の行は空にする。判定に使うのと同じ行） */
+  /** 今の画面の行（ダッシュボードが選択肢を読み取るため） */
   liveLines(id: string): string[] {
-    const e = this.entries.get(id)
-    return e ? this.detectLines(e) : []
+    return this.screenLines(id)
   }
 
   /** 表示が変わるたびに増える数（端末がなければ -1） */
@@ -681,18 +482,28 @@ class TerminalManager {
     return this.entries.get(id)?.rev ?? -1
   }
 
-  /** 端末で打ったのと同じ扱いで送る（Enter で起動し直す・再接続なども効く） */
+  /** 端末で打ったのと同じ扱いで送る（Enter で起動し直す・再接続なども PC で効く） */
   input(id: string, data: string): void {
-    this.entries.get(id)?.term.input(data, true)
+    this.link?.input(id, data)
   }
 
-  /**
-   * 端末をダッシュボードのカードに貸し出す（container に移して、そこで直接操作できるようにする）。
-   * 桁数・行数は container に合わせ直す。別ウィンドウで開いているタブは貸し出さない（false を返す）
-   */
+  /** 最後にキーボードの入力先になったタブに送る（スマホのキーの列） */
+  inputToFocused(data: string): void {
+    if (this.lastFocused && this.entries.has(this.lastFocused)) this.input(this.lastFocused, data)
+  }
+
+  /** 矢印キーなどの形（端末のモードに合わせる） */
+  cursorKey(name: 'up' | 'down' | 'left' | 'right'): string {
+    const e = this.lastFocused ? this.entries.get(this.lastFocused) : undefined
+    const app = e?.term.modes.applicationCursorKeysMode ?? false
+    const c = { up: 'A', down: 'B', right: 'C', left: 'D' }[name]
+    return app ? `\x1bO${c}` : `\x1b[${c}`
+  }
+
+  /** 端末をダッシュボードのカードに貸し出す（container に移して、そこで直接操作できるようにする） */
   borrow(id: string, container: HTMLElement): boolean {
     const e = this.entries.get(id)
-    if (!e || e.popped) return false
+    if (!e) return false
     e.borrowed = true
     if (e.el.parentElement !== container) container.appendChild(e.el)
     this.fitEntry(e)
@@ -708,13 +519,26 @@ class TerminalManager {
     this.fitEntry(e)
   }
 
-  /** 再接続を待っているか */
   isReconnecting(id: string): boolean {
-    return (this.entries.get(id)?.reconnectTimer ?? null) !== null
+    return this.conns.get(id)?.status === 'reconnecting'
   }
 
   candidate(id: string): AgentState {
-    return this.entries.get(id)?.last?.state ?? 'unknown'
+    return this.states.get(id) ?? 'unknown'
+  }
+
+  // ---- 別ウィンドウ（ブラウザ版にはない） ----
+
+  onPopout(_l: Listener<PopoutEvent>): () => void {
+    return () => undefined
+  }
+
+  isPopped(_id: string): boolean {
+    return false
+  }
+
+  isPopoutFocused(_id: string): boolean {
+    return false
   }
 }
 
