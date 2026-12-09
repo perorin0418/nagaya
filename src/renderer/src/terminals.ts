@@ -61,8 +61,10 @@ interface Entry {
   home: HTMLElement
   /** ダッシュボードに貸し出しているか（そのあいだは home に戻さない） */
   borrowed: boolean
-  /** PC から画面が届いたか（届くまでは大きさを求めない） */
+  /** PC から届いた画面を書き終えたか（書き終えるまでは、大きさを変えず、求めもしない） */
   synced: boolean
+  /** 届いた画面の数（後から次の画面が届いたかを見分ける） */
+  snapGen: number
   /** PC の端末の大きさに合わせて出しているか（ほかのブラウザが大きさを変えたとき）。触ると、この画面の大きさを求め直す */
   foreignSize: boolean
 }
@@ -152,10 +154,18 @@ class TerminalManager {
     if (!e) return
     for (const a of actions) {
       if (a.type === 'reset') {
+        // 画面を書き終えるまで、大きさを変えない（書いている途中で変えると、PC の端末と違う桁で書かれ、
+        // 行が折り返されて色や文字がずれる。PC の端末の大きさは変わらないので、アプリも描き直さない）
         e.synced = false
-        e.term.reset()
-        if (e.term.cols !== a.cols || e.term.rows !== a.rows) e.term.resize(a.cols, a.rows)
+        const snapGen = ++e.snapGen
+        this.inOrder(e, () => {
+          e.synced = false
+          e.term.reset()
+          if (e.term.cols !== a.cols || e.term.rows !== a.rows) e.term.resize(a.cols, a.rows)
+        })
         e.term.write(a.data, () => {
+          // あとから次の画面が届いていれば、そちらを書き終えたときに合わせる
+          if (snapGen !== e.snapGen) return
           e.synced = true
           e.rev++
           // この画面の大きさにしてもらう
@@ -165,15 +175,22 @@ class TerminalManager {
       } else if (a.type === 'write') {
         e.term.write(a.data, () => e.rev++)
       } else if (a.type === 'resize') {
-        if (e.term.cols !== a.cols || e.term.rows !== a.rows) {
+        // 前に届いた出力を書き終えてから変える（出力は PC の端末の大きさに合わせて作られている）
+        this.inOrder(e, () => {
+          if (e.term.cols === a.cols && e.term.rows === a.rows) return
           e.term.resize(a.cols, a.rows)
           // ほかのブラウザが大きさを変えた（こちらで触ったら、この画面の大きさを求め直す）
           const want = this.proposed(e)
           e.foreignSize = !!want && (want.cols !== a.cols || want.rows !== a.rows)
           if (e.foreignSize) this.link?.forgetSize(tab)
-        }
+        })
       }
     }
+  }
+
+  /** それまでに渡した出力を書き終えてから fn を実行する（write は非同期なので、届いた順を守るため） */
+  private inOrder(e: Entry, fn: () => void): void {
+    e.term.write('', fn)
   }
 
   // ---- フォント ----
@@ -269,6 +286,7 @@ class TerminalManager {
       home: container,
       borrowed: false,
       synced: false,
+      snapGen: 0,
       foreignSize: false,
     }
     this.entries.set(id, entry)
@@ -377,10 +395,12 @@ class TerminalManager {
 
   /** 置き場の大きさに合わせ、見ているタブなら PC の端末もその大きさにしてもらう */
   private fitEntry(e: Entry): void {
+    // 画面を書いている途中では変えない（書き終えたときに、もう一度呼ぶ）
+    if (!e.synced) return
     const want = this.proposed(e)
     if (!want || e.foreignSize) return
     if (e.term.cols !== want.cols || e.term.rows !== want.rows) e.term.resize(want.cols, want.rows)
-    if (e.synced) this.link?.requestSize(e.id, want.cols, want.rows)
+    this.link?.requestSize(e.id, want.cols, want.rows)
   }
 
   /** ほかのブラウザに合わせた大きさを、この画面の大きさに戻してもらう（このブラウザで触ったとき） */
