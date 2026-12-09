@@ -29,6 +29,14 @@ export const DEFAULT_ROWS = 36
 /** ブラウザに送る画面に入れる、さかのぼれる行数 */
 const SNAPSHOT_SCROLLBACK = 1000
 
+/**
+ * マウスの報告形式を戻すシーケンス。SerializeAddon は「マウスを追う」モード（?1000h など）は書き出すが、
+ * 報告の形式（?1006h の SGR など）は書き出さない。戻さないと、ブラウザの端末は既定の形式（ESC [ M と3文字）で
+ * 送り、SGR を待っている Claude Code などには読めず、「C&C'C(」のような文字が入力されてしまう
+ */
+const MOUSE_ENCODING_SEQ = { sgr: '\x1b[?1006h', sgrPixels: '\x1b[?1016h' } as const
+type MouseEncoding = keyof typeof MOUSE_ENCODING_SEQ | null
+
 /** 端末の中のプロセスの状態 */
 export type ConnStatus = 'running' | 'exited' | 'reconnecting'
 
@@ -90,6 +98,8 @@ interface Entry {
   snapshotting: number
   /** 最後の書き出しを頼んだときの pendingOut の長さ */
   snapshotMark: number
+  /** マウスの報告形式（null は既定の形式）。画面の書き出しに足す */
+  mouseEncoding: MouseEncoding
 }
 
 export class HostTerminals {
@@ -175,6 +185,7 @@ export class HostTerminals {
       pendingOut: null,
       snapshotting: 0,
       snapshotMark: 0,
+      mouseEncoding: null,
     }
     this.entries.set(cfg.id, e)
     // 端末の問い合わせへの答え（カーソルの位置など）は、ここから PTY に返す
@@ -186,6 +197,22 @@ export class HostTerminals {
       const text = decodeOsc52(data)
       if (text !== null) this.deps.onClipboard(text)
       return true
+    })
+    // マウスの報告形式を覚えておく（xterm の処理はそのまま続ける）
+    term.parser.registerCsiHandler({ prefix: '?', final: 'h' }, (params) => {
+      for (const p of params) {
+        if (p === 1006) e.mouseEncoding = 'sgr'
+        else if (p === 1016) e.mouseEncoding = 'sgrPixels'
+      }
+      return false
+    })
+    term.parser.registerCsiHandler({ prefix: '?', final: 'l' }, (params) => {
+      if (params.some((p) => p === 1006 || p === 1016)) e.mouseEncoding = null
+      return false
+    })
+    term.parser.registerEscHandler({ final: 'c' }, () => {
+      e.mouseEncoding = null
+      return false
     })
     void this.restoreThenStart(e)
   }
@@ -284,6 +311,7 @@ export class HostTerminals {
     this.deps.pty.kill(id)
     e.running = false
     e.term.reset()
+    e.mouseEncoding = null
     this.output(e, '\x1bc') // ブラウザの端末も消す
     e.floor?.dispose()
     e.floor = null
@@ -459,6 +487,7 @@ export class HostTerminals {
       let data = ''
       try {
         data = e.serialize.serialize({ scrollback: SNAPSHOT_SCROLLBACK })
+        if (e.mouseEncoding) data += MOUSE_ENCODING_SEQ[e.mouseEncoding]
       } catch {
         // 書き出せなければ、空の画面から始める
       }
