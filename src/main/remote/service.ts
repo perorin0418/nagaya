@@ -8,7 +8,8 @@ import { hostname } from 'node:os'
 import { dirname } from 'node:path'
 import { EventsClient, type ConnectionState, type WebSocketCtor } from '@shared/remote/appsync'
 import { login, NewPasswordRequired, TokenKeeper, type FetchLike } from '@shared/remote/cognito'
-import { isValidSegment } from '@shared/remote/protocol'
+import { deriveKey, makeCheck, newSalt, securePubSub, type Envelope } from '@shared/remote/e2e'
+import { isPcChannel, isValidSegment } from '@shared/remote/protocol'
 import { parseSiteConfig, siteConfigUrl, type SiteConfig } from '@shared/remote/site'
 import type { RemoteLoginInput, RemoteStatus } from '@shared/types'
 import type { EventMessage } from '@shared/remote/protocol'
@@ -30,6 +31,17 @@ interface RemoteFile {
   /** 暗号化した更新のトークン（base64） */
   refreshToken: string
   site: SiteConfig | null
+  /** 暗号化（OS の仕組み）した、通信の暗号化の合言葉 */
+  passphrase: string
+  /** 合言葉から鍵を作るときのソルト（base64url。合言葉を変えるたびに作り直す） */
+  salt: string
+}
+
+/** 合言葉の最低の長さ（短いと、AWS の側で暗号文を集められたときに総当たりで破られやすい） */
+export const MIN_PASSPHRASE_LENGTH = 12
+
+export function checkPassphrase(p: string): void {
+  if (p.length < MIN_PASSPHRASE_LENGTH) throw new Error(`合言葉は ${MIN_PASSPHRASE_LENGTH} 文字以上にしてください（単語を 4〜5 個つなげるなど）`)
 }
 
 export interface RemoteServiceDeps {
@@ -70,6 +82,8 @@ export class RemoteService {
       username: '',
       refreshToken: '',
       site: null,
+      passphrase: '',
+      salt: '',
     }
     if (!existsSync(this.deps.file)) return empty
     try {
@@ -82,6 +96,8 @@ export class RemoteService {
         username: typeof raw.username === 'string' ? raw.username : '',
         refreshToken: typeof raw.refreshToken === 'string' ? raw.refreshToken : '',
         site: raw.site ? parseSiteConfig(raw.site) : null,
+        passphrase: typeof raw.passphrase === 'string' ? raw.passphrase : '',
+        salt: typeof raw.salt === 'string' ? raw.salt : '',
       }
     } catch {
       return empty
@@ -105,6 +121,7 @@ export class RemoteService {
       connection: this.connection,
       detail: this.detail,
       watching: this.relay?.watchedTabs.length ?? 0,
+      hasPassphrase: this.data.passphrase !== '' && this.data.salt !== '',
     }
   }
 
@@ -126,6 +143,9 @@ export class RemoteService {
     const pcName = input.pcName.trim() || hostname()
     if (!/^https:\/\//i.test(siteUrl)) throw new Error('サイトの URL は https:// で始めてください')
     if (!input.username.trim() || !input.password) throw new Error('ユーザー名とパスワードを入れてください')
+    const passphrase = input.passphrase ?? ''
+    if (passphrase) checkPassphrase(passphrase)
+    else if (!this.status().hasPassphrase) throw new Error('通信の暗号化の合言葉を決めてください')
     let site: SiteConfig
     try {
       const res = await this.deps.fetch(siteConfigUrl(siteUrl), { method: 'GET', headers: {}, body: '' })
@@ -155,9 +175,22 @@ export class RemoteService {
       username: input.username.trim(),
       refreshToken: this.seal(tokens.refreshToken),
       site,
+      ...(passphrase ? { passphrase: this.seal(passphrase), salt: newSalt() } : {}),
     }
     this.save()
     this.start(tokens)
+    return this.status()
+  }
+
+  /** 合言葉を変える（ソルトも作り直す。つなぎ直す） */
+  setPassphrase(passphrase: string): RemoteStatus {
+    checkPassphrase(passphrase)
+    this.stop()
+    this.data = { ...this.data, passphrase: this.seal(passphrase), salt: newSalt() }
+    this.keyCache = null
+    this.save()
+    if (this.data.enabled && this.status().loggedIn) this.start()
+    this.emit()
     return this.status()
   }
 
@@ -192,8 +225,43 @@ export class RemoteService {
     return ''
   }
 
+  /** 合言葉から作った鍵と、確かめの値（同じソルトなら作り直さない。作るのに 0.5 秒ほどかかる） */
+  private keyCache: { salt: string; key: CryptoKey; check: Envelope } | null = null
+  private startToken = 0
+
+  private async keyMaterial(): Promise<{ key: CryptoKey; check: Envelope }> {
+    const salt = this.data.salt
+    if (this.keyCache?.salt === salt) return this.keyCache
+    const key = await deriveKey(this.unseal(this.data.passphrase), salt)
+    const check = await makeCheck(key, this.data.pcId)
+    this.keyCache = { salt, key, check }
+    return this.keyCache
+  }
+
+  /** つなぐ（先に、合言葉から鍵を作る） */
   private start(tokens?: { idToken: string; expiresAt: number; refreshToken?: string }): void {
     if (this.client) return
+    if (!this.status().hasPassphrase) {
+      this.detail = '通信の暗号化の合言葉を決めてください'
+      this.emit()
+      return
+    }
+    const token = ++this.startToken
+    this.connection = 'connecting'
+    this.emit()
+    this.keyMaterial()
+      .then(({ key, check }) => {
+        if (token === this.startToken && !this.client) this.connect(key, check, tokens)
+      })
+      .catch((e: Error) => {
+        if (token !== this.startToken) return
+        this.connection = 'closed'
+        this.detail = `暗号化の鍵を作れません: ${e.message}`
+        this.emit()
+      })
+  }
+
+  private connect(key: CryptoKey, check: Envelope, tokens?: { idToken: string; expiresAt: number; refreshToken?: string }): void {
     const site = this.data.site
     if (!site) return
     let refreshToken: string
@@ -231,12 +299,18 @@ export class RemoteService {
       },
     })
     this.client = client
+    // PC ごとのチャンネル（up・down）は暗号化して流す。開けないもの（合言葉が違う・改ざん）は捨てる
+    const secure = securePubSub(client, key, {
+      secure: isPcChannel,
+      onReject: (ch, reason) => console.warn(`[remote] 捨てました（${ch}）: ${reason}`),
+    })
     this.relay = new RemoteRelay({
       pcId: this.data.pcId,
       pcName: this.data.pcName,
       version: this.deps.version,
-      client,
+      client: secure,
       host: this.deps.host,
+      lobbyExtra: { salt: this.data.salt, check },
       onWatching: (tabs) => {
         this.deps.onWatching?.(tabs)
         this.emit()
@@ -249,6 +323,7 @@ export class RemoteService {
 
   /** つなぐのをやめる */
   stop(): void {
+    this.startToken++
     const relay = this.relay
     const client = this.client
     this.relay = null

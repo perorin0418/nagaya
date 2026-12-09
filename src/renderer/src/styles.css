@@ -1387,3 +1387,6 @@ button.choice.esc {
   font-size: 12px;
   color: var(--text2);
 }
+.dialog .unlock-input {
+  font-size: 16px;
+}

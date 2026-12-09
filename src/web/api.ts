@@ -61,6 +61,8 @@ function loadFont(): FontSetting {
 export interface RemoteApiOptions {
   multi: MultiPc
   logout(): void
+  /** 合言葉の窓を出す */
+  unlock(): void
 }
 
 export function createRemoteApi(opts: RemoteApiOptions): NagayaApi {
@@ -193,7 +195,8 @@ export function createRemoteApi(opts: RemoteApiOptions): NagayaApi {
         await Notification.requestPermission()
         break
       case 'logout':
-        if (await confirmDialog('ログアウトしますか？', 'このブラウザに残したログインを消します。', 'ログアウト')) opts.logout()
+        if (await confirmDialog('ログアウトしますか？', 'このブラウザに残したログインと、通信の暗号化の鍵を消します（次は合言葉も入れ直しになります）。', 'ログアウト'))
+          opts.logout()
         break
     }
   }
@@ -301,6 +304,11 @@ export function createRemoteApi(opts: RemoteApiOptions): NagayaApi {
   async function pcMenu(pcId: string): Promise<PcMenuAction> {
     const pc = multi.list().find((p) => p.id === pcId)
     if (!pc) return null
+    if (pc.locked) {
+      const v = await showMenu<'unlock'>([{ label: '合言葉を入れる…', value: 'unlock' }])
+      if (v === 'unlock') opts.unlock()
+      return null
+    }
     if (!pc.online) {
       const v = await showMenu<'forget'>([
         { label: `${pc.name}（オフライン）`, enabled: false },

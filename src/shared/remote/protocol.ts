@@ -11,6 +11,7 @@
  * 1 回につき 1 チャンネル・最大 5 件で、1 接続あたり毎秒 25 回までのため（タブごとに分けると回数が増える）。
  */
 import type { AgentState, Layout } from '../types'
+import { isEnvelope, type Envelope } from './e2e'
 
 export const NAMESPACE = 'nagaya'
 export const LOBBY_CHANNEL = `/${NAMESPACE}/lobby`
@@ -21,6 +22,11 @@ export function upChannel(pcId: string): string {
 
 export function downChannel(pcId: string): string {
   return `/${NAMESPACE}/${pcId}/down`
+}
+
+/** PC ごとのチャンネル（up・down）か。これらは暗号化して流す（ロビーはそのまま） */
+export function isPcChannel(channel: string): boolean {
+  return /^\/nagaya\/[A-Za-z0-9-]+\/(up|down)$/.test(channel)
 }
 
 /** チャンネルの1区切りに使える形（英数字とハイフン、1〜50 文字、ハイフンで始まり・終わらない） */
@@ -37,8 +43,8 @@ export const MAX_EVENTS_PER_PUBLISH = 5
 /** ブラウザが見ていることを伝え直す間隔。PC はこの 3 倍のあいだ伝え直しがなければ、見るのをやめたとみなす */
 export const WATCH_LEASE_MS = 30_000
 
-/** メッセージの形の版。PC とブラウザで違えば、ブラウザが知らせる */
-export const PROTOCOL_VERSION = 2
+/** メッセージの形の版。PC とブラウザで違えば、ブラウザが知らせる（3: 暗号化した） */
+export const PROTOCOL_VERSION = 3
 
 // ---- ロビー ----
 
@@ -55,6 +61,10 @@ export interface PcMessage {
   version: string
   /** メッセージの形の版 */
   proto: number
+  /** 合言葉から鍵を作るときのソルト（base64url。PC ごとの乱数） */
+  salt?: string
+  /** 合言葉が合っているかを確かめる値（その PC の鍵で暗号化したもの） */
+  check?: Envelope
 }
 
 export interface PcOffMessage {
@@ -240,7 +250,15 @@ export function asLobbyMessage(v: unknown): LobbyMessage | null {
   if (!isObj(v)) return null
   if (v.t === 'discover' && isStr(v.c)) return { t: 'discover', c: v.c }
   if (v.t === 'pc' && isStr(v.pcId) && isValidSegment(v.pcId) && isStr(v.name) && isStr(v.version)) {
-    return { t: 'pc', pcId: v.pcId, name: v.name, version: v.version, proto: isInt(v.proto) ? v.proto : 1 }
+    return {
+      t: 'pc',
+      pcId: v.pcId,
+      name: v.name,
+      version: v.version,
+      proto: isInt(v.proto) ? v.proto : 1,
+      ...(isStr(v.salt) ? { salt: v.salt } : {}),
+      ...(isEnvelope(v.check) ? { check: v.check } : {}),
+    }
   }
   if (v.t === 'pc-off' && isStr(v.pcId)) return { t: 'pc-off', pcId: v.pcId }
   return null

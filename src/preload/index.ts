@@ -11,6 +11,7 @@ const api: SettingsApi = {
   remoteLogin: (input) => ipcRenderer.invoke('remote:login', input),
   remoteLogout: () => ipcRenderer.invoke('remote:logout'),
   setRemoteEnabled: (enabled) => ipcRenderer.invoke('remote:enabled', enabled),
+  setPassphrase: (passphrase) => ipcRenderer.invoke('remote:passphrase', passphrase),
   openSite: () => ipcRenderer.send('remote:open-site'),
   onRemoteStatus: (cb) => {
     const listener = (_e: IpcRendererEvent, s: RemoteStatus): void => cb(s)

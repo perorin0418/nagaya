@@ -204,6 +204,8 @@ export interface SettingsApi {
   remoteLogin(input: RemoteLoginInput): Promise<{ status: RemoteStatus; error?: string }>
   remoteLogout(): Promise<RemoteStatus>
   setRemoteEnabled(enabled: boolean): Promise<RemoteStatus>
+  /** 暗号化の合言葉を変える（ブラウザ側はすべて入れ直しになる） */
+  setPassphrase(passphrase: string): Promise<{ status: RemoteStatus; error?: string }>
   /** サイトをブラウザで開く */
   openSite(): void
   onRemoteStatus(cb: (s: RemoteStatus) => void): () => void

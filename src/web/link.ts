@@ -20,6 +20,7 @@ import {
   type TabStatus,
   type UpMessage,
 } from '@shared/remote/protocol'
+import type { Envelope } from '@shared/remote/e2e'
 import type { Layout } from '@shared/types'
 
 export interface PubSub {
@@ -34,6 +35,10 @@ export interface PcInfo {
   version: string
   proto: number
   seenAt: number
+  /** 合言葉から鍵を作るときのソルト */
+  salt?: string
+  /** 合言葉が合っているかを確かめる値 */
+  check?: Envelope
 }
 
 /** 画面や出力がこれだけ届かなければ、送り直しを求める */
@@ -103,7 +108,15 @@ export class Lobby {
     const m = asLobbyMessage(parseEvent(raw))
     if (!m) return
     if (m.t === 'pc') {
-      this.pcs.set(m.pcId, { pcId: m.pcId, name: m.name, version: m.version, proto: m.proto, seenAt: this.now() })
+      this.pcs.set(m.pcId, {
+        pcId: m.pcId,
+        name: m.name,
+        version: m.version,
+        proto: m.proto,
+        seenAt: this.now(),
+        salt: m.salt,
+        check: m.check,
+      })
       this.onChange()
     } else if (m.t === 'pc-off' && this.pcs.delete(m.pcId)) {
       this.onChange()

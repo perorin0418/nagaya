@@ -79,7 +79,7 @@ describe('PcLink（ブラウザ側）と中継機をつないで', () => {
     const t = setup()
     t.lobby.discover()
     await vi.advanceTimersByTimeAsync(10)
-    expect([...t.lobby.pcs.values()].map((p) => [p.name, p.proto])).toEqual([['PC A', 2]])
+    expect([...t.lobby.pcs.values()].map((p) => [p.name, p.proto])).toEqual([['PC A', 3]])
     t.link.connected()
     await vi.advanceTimersByTimeAsync(600)
     expect(t.layouts.at(-1)).toEqual(layout)

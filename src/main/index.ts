@@ -435,6 +435,14 @@ function main(): void {
   })
   ipcMain.handle('remote:logout', (e) => (fromSettings(e) ? remote.logout() : null))
   ipcMain.handle('remote:enabled', (e, enabled: boolean) => (fromSettings(e) ? remote.setEnabled(enabled === true) : null))
+  ipcMain.handle('remote:passphrase', (e, passphrase: string) => {
+    if (!fromSettings(e)) return null
+    try {
+      return { status: remote.setPassphrase(String(passphrase ?? '')) }
+    } catch (err) {
+      return { status: remote.status(), error: (err as Error).message }
+    }
+  })
   ipcMain.on('remote:open-site', (e) => {
     const url = remote.status().siteUrl
     if (fromSettings(e) && /^https:\/\//i.test(url)) void shell.openExternal(url)

@@ -73,7 +73,7 @@ describe('RemoteRelay（中継機）', () => {
     const t = setup()
     t.relay.connected()
     await vi.advanceTimersByTimeAsync(50)
-    expect(t.published[0]).toEqual({ channel: '/nagaya/lobby', events: [{ t: 'pc', pcId: 'pc-1', name: 'PC A', version: '0.8.0', proto: 2 }] })
+    expect(t.published[0]).toEqual({ channel: '/nagaya/lobby', events: [{ t: 'pc', pcId: 'pc-1', name: 'PC A', version: '0.8.0', proto: 3 }] })
     const ms = t.down()
     expect(ms[0]).toEqual({ t: 'layout', layout })
     expect(ms[1]).toEqual({

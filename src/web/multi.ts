@@ -6,8 +6,11 @@
  * 画面（DOM）には依存しない。
  */
 import type { DetectResult } from '@shared/detect'
+import { deriveKey, KDF_ITERATIONS, securePubSub, verifyCheck, type Envelope } from '@shared/remote/e2e'
+import { isPcChannel } from '@shared/remote/protocol'
 import type { StreamAction, TabStatus } from '@shared/remote/protocol'
 import type { Layout, PcView, RulesPayload } from '@shared/types'
+import type { KeyStore } from './keystore'
 import { Lobby, PcLink, protoMatches, type PcInfo, type PubSub } from './link'
 
 const KNOWN_KEY = 'nagaya.knownPcs'
@@ -40,11 +43,21 @@ interface PcEntry {
   layout: Layout
   rules: RulesPayload | null
   info: { platform: string; defaultShell: string; version: string } | null
+  /** ロビーで名乗っているか（鍵がなくてつないでいないときも true） */
+  present: boolean
+  /** 鍵がなく（合言葉が要り）、つないでいない */
+  locked: boolean
+  salt: string | null
+  check: Envelope | null
+  /** 鍵を探している最中 */
+  opening: boolean
 }
 
 export interface MultiEvents {
   /** PC の一覧・セッション一覧が変わった */
   changed?(): void
+  /** 合言葉が要る PC が出てきた */
+  locked?(): void
   status?(s: TabStatus): void
   stream?(tab: string, actions: StreamAction[]): void
   /** ルールが変わった（PC のどれか） */
@@ -69,6 +82,8 @@ export class MultiPc {
   constructor(
     private readonly client: PubSub,
     private readonly clientId: string,
+    private readonly keys: KeyStore,
+    private readonly kdfIterations = KDF_ITERATIONS,
   ) {
     this.lobby = new Lobby(client, clientId, () => this.onLobby())
     for (const k of readJson<{ id: string; name: string }[]>(KNOWN_KEY, [])) {
@@ -88,7 +103,22 @@ export class MultiPc {
   }
 
   private empty(id: string, name: string, version: string): PcEntry {
-    return { id, name, version, online: false, incompatible: false, link: null, layout: { groups: [], sessions: [] }, rules: null, info: null }
+    return {
+      id,
+      name,
+      version,
+      online: false,
+      incompatible: false,
+      link: null,
+      layout: { groups: [], sessions: [] },
+      rules: null,
+      info: null,
+      present: false,
+      locked: false,
+      salt: null,
+      check: null,
+      opening: false,
+    }
   }
 
   start(): void {
@@ -108,7 +138,10 @@ export class MultiPc {
     const found = this.lobby.pcs
     for (const info of found.values()) this.upsert(info)
     for (const pc of this.pcs.values()) {
-      if (pc.online && !found.has(pc.id)) this.goOffline(pc)
+      if (found.has(pc.id)) continue
+      if (pc.online) this.goOffline(pc)
+      pc.present = false
+      pc.locked = false
     }
     this.saveKnown()
     this.emit('changed')
@@ -122,10 +155,78 @@ export class MultiPc {
     }
     pc.name = info.name
     pc.version = info.version
-    pc.incompatible = !protoMatches(info)
-    if (pc.online || pc.incompatible) return
+    pc.present = true
+    pc.incompatible = !protoMatches(info) || !info.salt || !info.check
+    if (pc.incompatible) return
+    // PC で合言葉を変えると、ソルトが変わる: 今の鍵では開けないので、つなぎ直す
+    if (pc.salt !== info.salt) {
+      if (pc.online) this.goOffline(pc)
+      pc.salt = info.salt!
+      pc.check = info.check!
+      pc.locked = false
+    }
+    if (pc.online || pc.opening || pc.locked) return
+    void this.openWithStoredKey(pc)
+  }
+
+  private keyId(pc: PcEntry): string {
+    return `${pc.id}:${pc.salt}`
+  }
+
+  /** 覚えている鍵で開けるか確かめ、開ければつなぐ。なければ合言葉を求める */
+  private async openWithStoredKey(pc: PcEntry): Promise<void> {
+    pc.opening = true
+    try {
+      const key = await this.keys.get(this.keyId(pc))
+      if (key && pc.check && (await verifyCheck(key, pc.id, pc.check))) {
+        this.connect(pc, key)
+      } else {
+        pc.locked = true
+        this.emit('locked')
+      }
+    } finally {
+      pc.opening = false
+      this.emit('changed')
+    }
+  }
+
+  /** 合言葉を求めている PC */
+  lockedPcs(): string[] {
+    return [...this.pcs.values()].filter((p) => p.present && p.locked).map((p) => p.name)
+  }
+
+  /**
+   * 合言葉で、鍵が要る PC を開ける（合言葉が同じ PC はまとめて開く）。開けた PC の名前を返す。
+   * 鍵は覚えておく（次から聞かない）
+   */
+  async unlock(passphrase: string): Promise<string[]> {
+    const opened: string[] = []
+    for (const pc of [...this.pcs.values()].filter((p) => p.present && p.locked && p.salt && p.check)) {
+      const key = await deriveKey(passphrase, pc.salt!, this.kdfIterations)
+      if (!(await verifyCheck(key, pc.id, pc.check!))) continue
+      await this.keys.set(this.keyId(pc), key)
+      pc.locked = false
+      this.connect(pc, key)
+      opened.push(pc.name)
+    }
+    this.emit('changed')
+    return opened
+  }
+
+  /** 覚えている鍵を消す（ログアウトするとき） */
+  forgetKeys(): Promise<void> {
+    return this.keys.clear()
+  }
+
+  private connect(pc: PcEntry, key: CryptoKey): void {
+    if (pc.online) return
     pc.online = true
-    const link = new PcLink(this.client, pc.id, this.clientId)
+    // PC ごとのチャンネル（up・down）は暗号化する。開けないもの（鍵が違う・改ざん）は捨てる
+    const secure = securePubSub(this.client, key, {
+      secure: isPcChannel,
+      onReject: (ch, reason) => console.warn(`[nagaya] 捨てました（${ch}）: ${reason}`),
+    })
+    const link = new PcLink(secure, pc.id, this.clientId)
     pc.link = link
     const id = pc.id
     link.on({
@@ -200,7 +301,15 @@ export class MultiPc {
     const collapsed = new Set(readJson<string[]>(COLLAPSED_KEY, []))
     return [...this.pcs.values()]
       .sort((a, b) => a.name.localeCompare(b.name, 'ja'))
-      .map((p) => ({ id: p.id, name: p.name, version: p.version, online: p.online, incompatible: p.incompatible, collapsed: collapsed.has(p.id) }))
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        version: p.version,
+        online: p.online,
+        incompatible: p.incompatible,
+        locked: p.present && p.locked,
+        collapsed: collapsed.has(p.id),
+      }))
   }
 
   setCollapsed(pcId: string, collapsed: boolean): void {

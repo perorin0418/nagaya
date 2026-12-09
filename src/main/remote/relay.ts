@@ -56,6 +56,8 @@ export interface RelayDeps {
   log?: (msg: string) => void
   /** 見られているタブが変わった */
   onWatching?: (tabs: string[]) => void
+  /** ロビーの名乗りに足すもの（暗号化のソルトと、合言葉の確かめの値） */
+  lobbyExtra?: Record<string, unknown>
   /** 送るのをまとめる時間など（テスト用） */
   outbox?: { batchMs?: number; maxPerSecond?: number }
 }
@@ -385,7 +387,8 @@ export class RemoteRelay {
 
   private announce(): void {
     const { pcId, pcName, version, client } = this.deps
-    client.publish(LOBBY_CHANNEL, [{ t: 'pc', pcId, name: pcName, version, proto: PROTOCOL_VERSION }]).catch((e: Error) => {
+    const msg = { t: 'pc', pcId, name: pcName, version, proto: PROTOCOL_VERSION, ...this.deps.lobbyExtra }
+    client.publish(LOBBY_CHANNEL, [msg]).catch((e: Error) => {
       this.deps.log?.(`名乗れませんでした: ${e.message}`)
     })
   }

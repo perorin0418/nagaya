@@ -14,7 +14,9 @@ import '../renderer/src/termTheme' // テーマを先に当てる
 import { createRemoteApi } from './api'
 import { forgetLogin, resume, showLogin } from './auth'
 import { h } from './dom'
+import { browserKeyStore } from './keystore'
 import { MultiPc } from './multi'
+import { showUnlock } from './unlock'
 
 const root = document.getElementById('root')!
 
@@ -66,8 +68,10 @@ async function boot(): Promise<void> {
   }
 
   // ---- すべての PC（中継機）とのやり取りを始めて、画面を出す ----
-  multi = new MultiPc(client, clientId)
+  multi = new MultiPc(client, clientId, browserKeyStore())
   const m = multi
+  // 合言葉が要る PC が出てきたら、合言葉を聞く
+  multi.on({ locked: () => showUnlock(m) })
   terminals.connect({
     setWatched: (tabs) => m.setWatched(tabs),
     input: (tab, d) => m.input(tab, d),
@@ -83,8 +87,10 @@ async function boot(): Promise<void> {
     multi,
     logout: () => {
       forgetLogin()
-      location.reload()
+      // 暗号化の鍵も消す（次は合言葉も入れ直し）
+      void m.forgetKeys().finally(() => location.reload())
     },
+    unlock: () => showUnlock(m),
   })
   // ブラウザのタブが隠れている（後ろのタブ・最小化）あいだは、画面と出力を止める
   const syncVisibility = (): void => m.setPaused(document.visibilityState === 'hidden')

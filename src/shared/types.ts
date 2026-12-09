@@ -81,6 +81,8 @@ export interface PcView {
   online: boolean
   /** 版が違って使えない */
   incompatible: boolean
+  /** 名乗っているが、合言葉（暗号化の鍵）がなくてつないでいない */
+  locked: boolean
   /** サイドバーで折りたたんでいるか */
   collapsed: boolean
 }
@@ -196,6 +198,8 @@ export interface RemoteStatus {
   detail: string
   /** ブラウザで見られているタブの数 */
   watching: number
+  /** 暗号化の合言葉を決めてあるか */
+  hasPassphrase: boolean
 }
 
 /** リモートのログインに使うもの（renderer → main） */
@@ -204,4 +208,6 @@ export interface RemoteLoginInput {
   username: string
   password: string
   pcName: string
+  /** 暗号化の合言葉（空なら今のまま。まだ決めていなければ必須） */
+  passphrase?: string
 }

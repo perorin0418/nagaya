@@ -214,7 +214,7 @@ export function Sidebar(p: Props) {
             <div key={pc.id} className={`pc${pc.online ? '' : ' offline'}`}>
               <div
                 className="pc-head"
-                onClick={() => p.onTogglePc(pc)}
+                onClick={() => (pc.locked ? p.onPcMenu(pc.id) : p.onTogglePc(pc))}
                 onContextMenu={(e) => {
                   e.preventDefault()
                   p.onPcMenu(pc.id)
@@ -228,7 +228,9 @@ export function Sidebar(p: Props) {
                   <path d="M2 3h12v8H2z M6 14h4 M8 11v3" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
                 </svg>
                 <span className="pc-name">{pc.name}</span>
-                {!pc.online ? (
+                {pc.locked ? (
+                  <span className="pc-state warn">合言葉が必要です</span>
+                ) : !pc.online ? (
                   <span className="pc-state">オフライン</span>
                 ) : pc.incompatible ? (
                   <span className="pc-state warn">版が違います</span>
