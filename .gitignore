@@ -5,3 +5,6 @@ dist/
 captures/
 dist-web/
 dist-test2/
+dist-relay/
+dist-linux/
+build/native/

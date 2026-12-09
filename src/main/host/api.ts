@@ -82,7 +82,8 @@ export class HostApi {
       removeSession: (id) => {
         const sid = str(id, 'セッション')
         for (const t of store.get(sid)?.tabs ?? []) deps.forgetTab(t.id)
-        return store.remove(sid)
+        store.remove(sid)
+        return store.layout()
       },
       moveSession: (id, groupId, beforeId) =>
         store.moveSession(str(id, 'セッション'), strOrNull(groupId, 'グループ'), strOrNull(beforeId, '前のセッション')),

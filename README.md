@@ -221,6 +221,12 @@ AWS に自前のサーバーは置かない。PC からの通信は外向きの 
 ```
 
 - **AWS への配置**は [infra/README.md](infra/README.md) の手順で行う（スクリプト1本。ユーザーも作る）
+- **中継機の種類**:
+  - Windows: タスクトレイ版（Electron。zip）
+  - Linux のデスクトップ: タスクトレイ版（Electron。AppImage）。トレイの出し方はデスクトップ環境による（GNOME では AppIndicator の拡張が要る）。
+    OS の鍵の仕組み（Secret Service など）がなければ、更新のトークンと合言葉はファイル（本人だけが読める）にそのまま置く。「アップデートして再起動」は使えない（新しい AppImage に入れ替える）
+  - Linux のサーバー（画面なし）: コマンド版 `nagaya-relay`（Electron を使わない、実行ファイル 1 つ。systemd で常駐させる）。入れ方と使い方は [docs/relay.md](docs/relay.md)。
+    Claude Code を動かしている Linux ホストに直接置けば、SSH を通さずにセッションを動かせる
 - **PC の側**: 起動するとタスクトレイに入る（窓は出ない）。初回は「リモート接続の設定」の窓が出るので、サイトの URL・ユーザー名・パスワード・この PC の名前を入れて「ログインしてつなぐ」。
   パスワードは保存しない（ログインで受け取った更新のトークンを、OS の仕組みで暗号化して `remote.json` に置く。30 日で切れる）。
   トレイのメニュー（Windows は左クリックでも出る）: ブラウザで開く・リモート接続の設定・ブラウザからの接続を受け付ける（オン・オフ）・更新・ルールのフォルダーを開く・終了
@@ -493,6 +499,19 @@ npm run dist:win:zip
 ```
 
 （Linux から NSIS も作るには 32 ビット版も含めた wine が要る。作者のコンテナでは wine の中でインストーラーの生成が止まったので、NSIS は Windows で作る）
+
+Linux 向けは Linux（x64）で作る。node-pty には Linux 向けのビルド済みのものがないので、
+古い Linux でも動くよう、Zig（pip の ziglang。`~/.cache/nagaya-build/` に入れる）で glibc 2.28 向けにビルドしたものを使う
+（`scripts/build-pty-linux.mjs`。python3 と make が要る）:
+
+```bash
+npm run dist:linux    # デスクトップ向け: dist/nagaya-<版>.AppImage
+npm run build:relay   # サーバー向けのコマンド版: dist-relay/nagaya-relay-<版>-linux-x64（実行ファイル 1 つ。docs/relay.md）
+npm run build:relay-packages   # その rpm と deb（systemd のユニット入り。nfpm を使う。なければ go install で入れる）
+```
+
+コマンド版は、Node の公式の Linux 用（24 系の最新の LTS）をダウンロードし、Node の単一実行ファイル（SEA）の仕組みで、
+束ねたプログラム・node-pty の部品・判定ルールを埋め込んで作る（`scripts/build-relay.mjs`）。
 
 ## 未決事項・制限
 

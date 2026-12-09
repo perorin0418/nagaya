@@ -1,0 +1,301 @@
+#!/usr/bin/env node
+/**
+ * nagaya の中継機（コマンド版）。画面のない Linux（サーバー）で、Electron を使わずに動かす。
+ * 中身は Electron 版と同じ（src/main/core.ts）。設定は ~/.config/nagaya-relay/（NAGAYA_RELAY_DIR で変えられる）。
+ *
+ *   nagaya-relay login            ログインし、通信の暗号化の合言葉を決める
+ *   nagaya-relay run              動かす（systemd などから。Ctrl+C か SIGTERM で終わる）
+ *   nagaya-relay passphrase       合言葉を変える
+ *   nagaya-relay status           ログイン・接続の設定を出す
+ *   nagaya-relay logout           ログアウトする
+ *   nagaya-relay install-service  systemd（ユーザー）のユニットを置く
+ */
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { homedir, hostname } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { createCore } from '../main/core'
+import { bundledRulesDir, isSingleExecutable } from './native'
+import type { FetchLike } from '@shared/remote/cognito'
+
+const VERSION = typeof __NAGAYA_VERSION__ === 'string' ? __NAGAYA_VERSION__ : '0.0.0'
+declare const __NAGAYA_VERSION__: string
+
+const here = dirname(fileURLToPath(import.meta.url))
+
+function dataDir(): string {
+  if (process.env.NAGAYA_RELAY_DIR) return resolve(process.env.NAGAYA_RELAY_DIR)
+  const base = process.env.XDG_CONFIG_HOME || join(homedir(), '.config')
+  return join(base, 'nagaya-relay')
+}
+
+const fetchFn: FetchLike = (url, init) =>
+  fetch(url, init.method === 'GET' ? { method: 'GET', headers: init.headers } : init).then((r) => ({
+    ok: r.ok,
+    status: r.status,
+    json: () => r.json(),
+  }))
+
+function log(msg: string): void {
+  const at = new Date().toISOString().replace('T', ' ').slice(0, 19)
+  process.stdout.write(`${at} ${msg}\n`)
+}
+
+function makeCore(onStatus?: () => void) {
+  return createCore({
+    onStatus,
+    dataDir: dataDir(),
+    bundledRules: bundledRulesDir(existsSync(join(here, 'rules')) ? join(here, 'rules') : join(here, '..', 'rules')),
+    version: VERSION,
+    fetch: fetchFn,
+    // コマンド版には OS の鍵の仕組みがないので、ファイル（中の人だけが読める 600）にそのまま置く
+    secrets: { available: () => false, encrypt: (v) => v, decrypt: (v) => v },
+    updateStatus: async () => ({
+      current: VERSION,
+      latest: null,
+      blocker: 'コマンド版は、新しい版を入れ直して更新してください',
+      progress: null,
+    }),
+    updateAndRestart: async () => {
+      throw new Error('コマンド版は、新しい版を入れ直して更新してください')
+    },
+  })
+}
+
+// ---- 端末で聞く ----
+
+/** 1 行を聞く。hidden なら打った文字を出さない（パスワード・合言葉） */
+function ask(question: string, opts: { hidden?: boolean; def?: string } = {}): Promise<string> {
+  const { stdin, stdout } = process
+  const prompt = `${question}${opts.def ? `（空なら ${opts.def}）` : ''}: `
+  return new Promise((done, fail) => {
+    stdout.write(prompt)
+    if (!stdin.isTTY) {
+      // 端末でなければ、1 行読む
+      let buf = ''
+      const onData = (d: Buffer): void => {
+        buf += d.toString('utf8')
+        const i = buf.indexOf('\n')
+        if (i < 0) return
+        stdin.off('data', onData)
+        stdin.pause()
+        done(buf.slice(0, i).replace(/\r$/, '') || opts.def || '')
+      }
+      stdin.on('data', onData)
+      stdin.resume()
+      return
+    }
+    let value = ''
+    stdin.setRawMode(true)
+    stdin.resume()
+    stdin.setEncoding('utf8')
+    const onKey = (s: string): void => {
+      for (const ch of s) {
+        if (ch === '\r' || ch === '\n') {
+          stdin.setRawMode(false)
+          stdin.pause()
+          stdin.off('data', onKey)
+          stdout.write('\n')
+          return done(value || opts.def || '')
+        }
+        if (ch === '\u0003') {
+          stdin.setRawMode(false)
+          stdout.write('\n')
+          return fail(new Error('やめました'))
+        }
+        if (ch === '\u007f' || ch === '\b') {
+          if (value) {
+            value = [...value].slice(0, -1).join('')
+            if (!opts.hidden) stdout.write('\b \b')
+          }
+          continue
+        }
+        value += ch
+        if (!opts.hidden) stdout.write(ch)
+      }
+    }
+    stdin.on('data', onKey)
+  })
+}
+
+/** --name 値 の形の引数 */
+function flag(args: string[], name: string): string | undefined {
+  const i = args.indexOf(`--${name}`)
+  return i >= 0 ? args[i + 1] : undefined
+}
+
+// ---- コマンド ----
+
+async function login(args: string[]): Promise<void> {
+  const core = makeCore()
+  const st = core.remote.status()
+  const siteUrl = flag(args, 'site') ?? (await ask('サイトの URL', { def: st.siteUrl || undefined }))
+  const username = flag(args, 'user') ?? (await ask('ユーザー名', { def: st.username || undefined }))
+  const password = process.env.NAGAYA_PASSWORD ?? (await ask('パスワード', { hidden: true }))
+  const pcName = flag(args, 'pc-name') ?? (await ask('この PC の名前', { def: st.pcName || hostname() }))
+  let passphrase = process.env.NAGAYA_PASSPHRASE
+  if (passphrase === undefined) {
+    passphrase = await ask(
+      st.hasPassphrase ? '通信の暗号化の合言葉（変えるときだけ。空なら今のまま）' : '通信の暗号化の合言葉（12 文字以上。ブラウザでも同じものを入れる）',
+      { hidden: true },
+    )
+    if (passphrase && (await ask('合言葉（もう一度）', { hidden: true })) !== passphrase) throw new Error('2 つの合言葉が違います')
+  }
+  const s = await core.remote.login({ siteUrl, username, password, pcName, passphrase })
+  core.remote.stop()
+  console.log(`ログインしました（${s.username}・この PC の名前: ${s.pcName}）。`)
+  console.log('nagaya-relay run で動かします（systemd で常駐させるなら nagaya-relay install-service）。動いているなら、起動し直してください。')
+}
+
+async function passphrase(): Promise<void> {
+  const core = makeCore()
+  let p = process.env.NAGAYA_PASSPHRASE
+  if (p === undefined) {
+    p = await ask('新しい合言葉（12 文字以上）', { hidden: true })
+    if ((await ask('合言葉（もう一度）', { hidden: true })) !== p) throw new Error('2 つの合言葉が違います')
+  }
+  core.remote.setPassphrase(p)
+  core.remote.stop()
+  console.log('合言葉を変えました。ブラウザでは、新しい合言葉を入れ直してください。動いているなら、起動し直してください。')
+}
+
+function status(): void {
+  const s = makeCore().remote.status()
+  console.log(`設定の場所:     ${dataDir()}`)
+  console.log(`サイト:         ${s.siteUrl || '（なし）'}`)
+  console.log(`ユーザー名:     ${s.username || '（なし）'}`)
+  console.log(`この PC の名前: ${s.pcName}`)
+  console.log(`ログイン:       ${s.loggedIn ? '済み' : 'まだ'}`)
+  console.log(`暗号化の合言葉: ${s.hasPassphrase ? '決めてある' : 'まだ'}`)
+  console.log(`つなぐ設定:     ${s.enabled ? 'オン' : 'オフ'}`)
+}
+
+function logout(): void {
+  makeCore().remote.logout()
+  console.log('ログアウトしました。')
+}
+
+function run(): void {
+  let last = ''
+  /** 接続の状態が変わるたびに 1 行出す（systemd のログ用） */
+  const report = (): void => {
+    const s = core.remote.status()
+    const line = `接続: ${s.connection}${s.detail ? `（${s.detail}）` : ''}・見られているタブ ${s.watching}`
+    if (line !== last) log((last = line))
+  }
+  const core = makeCore(report)
+  const st = core.remote.status()
+  if (!st.loggedIn || !st.hasPassphrase) {
+    console.error('先に nagaya-relay login で、ログインと合言葉の設定をしてください。')
+    process.exit(2)
+  }
+  if (!st.enabled) core.remote.setEnabled(true)
+  log(`nagaya-relay ${VERSION} を起動しました（設定: ${dataDir()}）`)
+  core.start()
+  let stopping = false
+  const stop = (sig: string): void => {
+    if (stopping) return
+    stopping = true
+    log(`${sig} を受けたので終わります（表示を残し、プロセスを終えます）`)
+    core.shutdown()
+    // 「いなくなった」を送る時間を待ってから終わる
+    setTimeout(() => process.exit(0), 1000)
+  }
+  process.on('SIGINT', () => stop('SIGINT'))
+  process.on('SIGTERM', () => stop('SIGTERM'))
+}
+
+function installService(): void {
+  // rpm・deb で入れたときは、パッケージのユニットを使う
+  if (existsSync('/usr/lib/systemd/system/nagaya-relay@.service')) {
+    console.log('パッケージで入れたユニットがあります。次のどちらかで常駐させます:')
+    console.log(`  sudo systemctl enable --now nagaya-relay@${process.env.USER ?? '<ユーザー名>'}   # OS の起動と同時に動かす`)
+    console.log('  systemctl --user enable --now nagaya-relay               # このユーザーのサービスとして動かす（ログアウト後も動かすには sudo loginctl enable-linger）')
+    return
+  }
+  const dir = join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'systemd', 'user')
+  const file = join(dir, 'nagaya-relay.service')
+  // 1 つの実行ファイルなら、それ自身を動かす（node で .cjs を動かしているなら node と .cjs）
+  const exec = isSingleExecutable() ? process.execPath : `${process.execPath} ${fileURLToPath(import.meta.url)}`
+  const unit = `[Unit]
+Description=nagaya relay (ブラウザから Claude Code のセッションを見る・操作する中継機)
+After=network-online.target
+
+[Service]
+ExecStart=${exec} run
+Restart=on-failure
+RestartSec=5
+${process.env.NAGAYA_RELAY_DIR ? `Environment=NAGAYA_RELAY_DIR=${dataDir()}\n` : ''}
+[Install]
+WantedBy=default.target
+`
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(file, unit, 'utf8')
+  console.log(`置きました: ${file}`)
+  console.log('次のコマンドで常駐させます:')
+  console.log('  systemctl --user daemon-reload')
+  console.log('  systemctl --user enable --now nagaya-relay')
+  console.log('ログアウトしても動かし続けるには（一度だけ）:')
+  console.log(`  sudo loginctl enable-linger ${process.env.USER ?? '<ユーザー名>'}`)
+  console.log('ログを見る: journalctl --user -u nagaya-relay -f')
+}
+
+function help(): void {
+  console.log(`nagaya-relay ${VERSION}（nagaya の中継機のコマンド版）
+
+使い方: nagaya-relay <コマンド>
+  login            ログインし、通信の暗号化の合言葉を決める
+                   （--site URL --user 名前 --pc-name 名前。パスワードと合言葉は
+                    環境変数 NAGAYA_PASSWORD・NAGAYA_PASSPHRASE でも渡せる）
+  run              動かす（Ctrl+C か SIGTERM で終わる）
+  passphrase       合言葉を変える
+  status           設定を出す
+  logout           ログアウトする
+  install-service  systemd（ユーザー）のユニットを置く
+
+設定の場所: ${dataDir()}（環境変数 NAGAYA_RELAY_DIR で変えられる）`)
+}
+
+async function main(): Promise<void> {
+  const [cmd = 'help', ...args] = process.argv.slice(2)
+  switch (cmd) {
+    case 'login':
+      await login(args)
+      break
+    case 'run':
+      run()
+      return
+    case 'passphrase':
+      await passphrase()
+      break
+    case 'status':
+      status()
+      break
+    case 'logout':
+      logout()
+      break
+    case 'install-service':
+      installService()
+      break
+    case 'help':
+    case '--help':
+    case '-h':
+      help()
+      break
+    case '--version':
+    case 'version':
+      console.log(VERSION)
+      break
+    default:
+      console.error(`知らないコマンドです: ${cmd}`)
+      help()
+      process.exit(2)
+  }
+  // 接続などが残っていても終わる
+  setTimeout(() => process.exit(0), 300)
+}
+
+main().catch((e: Error) => {
+  console.error(e.message)
+  process.exit(1)
+})

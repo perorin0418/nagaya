@@ -20,14 +20,8 @@ import {
 } from 'electron'
 import type { RemoteLoginInput } from '@shared/types'
 import icon from '../../resources/icon.png?asset'
-import { HostApi } from './host/api'
-import { HostTerminals } from './host/terminals'
-import { defaultShell, PtyManager } from './pty'
-import { RemoteService } from './remote/service'
-import { RulesLoader } from './rules'
-import { ScreenStore } from './screens'
+import { createCore } from './core'
 import { downloadUpdate, launchUpdater, selfUpdateUnsupported, takeUpdateResult } from './selfUpdate'
-import { SessionStore } from './store'
 import { UpdateChecker } from './update'
 import type { ReleaseInfo } from '@shared/version'
 
@@ -50,73 +44,9 @@ function main(): void {
   // 通知は参照を持っておかないと GC されてクリックが効かなくなる
   let updateNotification: Notification | null = null
 
-  const userData = app.getPath('userData')
-  const store = new SessionStore(join(userData, 'sessions.json'))
-  const bundledRules = app.isPackaged ? join(process.resourcesPath, 'rules') : join(app.getAppPath(), 'rules')
-  const rules = new RulesLoader(bundledRules, join(userData, 'rules'))
-  const screens = new ScreenStore(join(userData, 'screens'))
-
-  // ---- 端末 ----
-
-  const ptys = new PtyManager(
-    (id, data) => terminals.ptyData(id, data),
-    (id, exitCode) => terminals.ptyExit(id, exitCode),
-  )
-
-  const terminals: HostTerminals = new HostTerminals({
-    pty: {
-      start: (cfg, cols, rows, reconnect) => ptys.start(cfg, cols, rows, reconnect),
-      write: (id, d) => ptys.write(id, d),
-      resize: (id, c, r) => ptys.resize(id, c, r),
-      kill: (id) => ptys.kill(id),
-    },
-    loadSaved: (id) => (store.settings.keepScreen ? screens.load(id) : null),
-    onState: (id) => {
-      remote.tabChanged(id)
-      updateTray()
-    },
-    onConn: (id) => remote.tabChanged(id),
-    onOutput: (id, d) => remote.output(id, d),
-    onResize: (id, c, r) => remote.resized(id, c, r),
-    onClipboard: (text) => remote.event('clipboard', text),
-  })
-
-  /** タブを忘れる（タブ・セッションを消したとき） */
-  function forgetTab(tabId: string): void {
-    terminals.dispose(tabId)
-    screens.remove(tabId)
-  }
-
-  function allTabs() {
-    return store.layout().sessions.flatMap((s) => s.tabs)
-  }
-
-  // ---- リモート ----
-
-  const api = new HostApi({
-    store,
-    rules,
-    terminals,
-    forgetTab,
-    info: () => ({ platform: process.platform, defaultShell: defaultShell(), version: app.getVersion() }),
-    setKeepScreen: (keep) => {
-      store.setKeepScreen(keep)
-      if (!keep) screens.clear()
-      remote.event('settings', { keepScreen: store.settings.keepScreen })
-    },
-    updateStatus: () => updateStatus(),
-    // ブラウザから頼まれた更新。ダウンロードには時間がかかるので、始めたことだけをすぐ返す
-    updateAndRestart: async () => {
-      const latest = updates.latest
-      const blocker = updateBlocker(latest)
-      if (blocker || !latest) throw new Error(blocker ?? '最新の版です')
-      void runUpdate(latest, (message, detail) => remote.event('notice', { message, detail }))
-      return { version: latest.version }
-    },
-  })
-
-  const remote: RemoteService = new RemoteService({
-    file: join(userData, 'remote.json'),
+  const core = createCore({
+    dataDir: app.getPath('userData'),
+    bundledRules: app.isPackaged ? join(process.resourcesPath, 'rules') : join(app.getAppPath(), 'rules'),
     version: app.getVersion(),
     // Electron の net.fetch は OS のプロキシの設定に従う
     fetch: (url, init) =>
@@ -134,44 +64,18 @@ function main(): void {
       if (settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send('remote:status', s)
       updateTray()
     },
-    host: {
-      layout: () => store.layout(),
-      tabStatus: (id) => ({ tab: id, state: terminals.state(id), ...connOf(id) }),
-      snapshot: (id, cb) => terminals.snapshot(id, cb),
-      input: (id, d) => terminals.input(id, d),
-      resize: (id, c, r) => terminals.resize(id, c, r),
-      rpc: (m, a) => api.call(m, a),
+    onTabsChanged: () => updateTray(),
+    updateStatus: () => updateStatus(),
+    // ブラウザから頼まれた更新。ダウンロードには時間がかかるので、始めたことだけをすぐ返す
+    updateAndRestart: async () => {
+      const latest = updates.latest
+      const blocker = updateBlocker(latest)
+      if (blocker || !latest) throw new Error(blocker ?? '最新の版です')
+      void runUpdate(latest, (message, detail) => core.notice(message, detail))
+      return { version: latest.version }
     },
   })
-
-  function connOf(id: string) {
-    const c = terminals.conn(id)
-    return { conn: c.status, ...(c.attempt ? { attempt: c.attempt } : {}), ...(c.delaySec ? { delaySec: c.delaySec } : {}) }
-  }
-
-  // セッション一覧が変わったら、端末をそろえてブラウザに知らせる
-  store.onSaved = () => {
-    terminals.sync(allTabs())
-    remote.layoutChanged()
-  }
-
-  // ---- 終了 ----
-
-  /** 端末の表示を残す（次に起動したときに出すため） */
-  function saveScreens(): void {
-    if (!store.settings.keepScreen) return
-    const keep = store.tabIds()
-    const savedAt = Date.now()
-    for (const { id, data } of terminals.serializeAll()) {
-      if (!keep.has(id)) continue
-      try {
-        screens.save(id, { data, savedAt })
-      } catch {
-        // 書けなくても終了は止めない
-      }
-    }
-    screens.prune(keep)
-  }
+  const { store, rules, terminals, remote } = core
 
   /** 終わる（動いているプロセスがあれば確かめる） */
   async function quit(confirmFirst = true): Promise<void> {
@@ -204,7 +108,7 @@ function main(): void {
     })
     updateNotification.on('click', () => void shell.openExternal(release.url))
     updateNotification.show()
-  })
+  }, (input, init) => net.fetch(input as string, init))
   let updateProgress: number | null = null
 
   async function checkUpdateNow(): Promise<void> {
@@ -335,8 +239,8 @@ function main(): void {
   function updateTray(): void {
     if (!tray) return
     const s = remote.status()
-    const tabs = allTabs()
-    const blocked = tabs.filter((t) => terminals.state(t.id) === 'blocked').length
+    const tabs = core.allTabs()
+    const blocked = core.blockedCount()
     tray.setToolTip(`nagaya${blocked > 0 ? `（確認待ち ${blocked}）` : ''}\n${statusLine()}`)
     const latest = updates.latest
     const template: MenuItemConstructorOptions[] = [
@@ -455,15 +359,8 @@ function main(): void {
   app.on('window-all-closed', () => undefined)
 
   app.whenReady().then(() => {
-    terminals.setRules(rules.get())
-    rules.watch((p) => {
-      terminals.setRules(p)
-      remote.event('rules', p)
-    })
-    terminals.sync(allTabs())
-    terminals.start()
+    core.start()
     createTray()
-    remote.init()
     updates.start()
     reportUpdateResult()
     // まだログインしていなければ、設定の窓を出す
@@ -472,11 +369,7 @@ function main(): void {
 
   app.on('before-quit', () => {
     // トレイの「終了」以外（OS の終了など）で終わるときも、表示は残す
-    saveScreens()
     updates.stop()
-    terminals.stop()
-    remote.stop()
-    rules.close()
-    ptys.killAll()
+    core.shutdown()
   })
 }
