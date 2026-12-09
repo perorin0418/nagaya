@@ -1,0 +1,18 @@
+# nagaya の中継機（コマンド版）を、ユーザーのサービスとして動かす。
+#   有効にする: systemctl --user enable --now nagaya-relay
+#   ログアウトしても動かし続けるには: sudo loginctl enable-linger <ユーザー名>
+#   先に nagaya-relay login を済ませておく（済んでいなければ、終了コード 2 で止まり、繰り返さない）
+[Unit]
+Description=nagaya relay (ブラウザから Claude Code のセッションを見る・操作する中継機)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/nagaya-relay run
+Restart=on-failure
+RestartSec=5
+RestartPreventExitStatus=2
+
+[Install]
+WantedBy=default.target

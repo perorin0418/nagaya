@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import type { NewTabInput, SessionGroup } from '@shared/types'
+import type { NewTabInput, PcView, SessionGroup } from '@shared/types'
 
 export const NEW_GROUP = '__new__'
 
@@ -16,11 +16,15 @@ export interface SessionDialogResult {
   /** 「新しいグループ」を選んだときのグループ名 */
   newGroupName: string | null
   tab: NewTabInput
+  /** 作る PC（新しいセッションのとき。ブラウザ版） */
+  pcId: string | null
 }
 
 export interface SessionDialogInitial {
   name?: string
   groupId?: string | null
+  /** PC（中継機）。新しいセッションでは選べる。ほかではそのセッションの PC */
+  pcId?: string | null
   tab?: Partial<NewTabInput>
 }
 
@@ -28,6 +32,8 @@ interface Props {
   mode: SessionDialogMode
   initial: SessionDialogInitial
   groups: SessionGroup[]
+  /** 選べる PC（つながっているもの） */
+  pcs: PcView[]
   agents: string[]
   defaultShell: string
   onCancel(): void
@@ -57,12 +63,15 @@ const SUBMIT: Record<SessionDialogMode, string> = {
   'tab-split': '分割',
 }
 
-export function SessionDialog({ mode, initial, groups, agents, defaultShell, onCancel, onSubmit }: Props) {
+export function SessionDialog({ mode, initial, groups: allGroups, pcs, agents, defaultShell, onCancel, onSubmit }: Props) {
   const showSession = mode === 'new' || mode === 'edit' || mode === 'duplicate'
   const showTab = mode === 'new' || mode.startsWith('tab-')
   const t = initial.tab ?? {}
   const [name, setName] = useState(initial.name ?? '')
   const [groupId, setGroupId] = useState<string>(initial.groupId ?? '')
+  const [pcId, setPcId] = useState<string>(initial.pcId ?? pcs[0]?.id ?? '')
+  // グループは、その PC のものだけ（PC の区別がなければすべて）
+  const groups = allGroups.filter((g) => !g.pcId || !pcId || g.pcId === pcId)
   const [newGroupName, setNewGroupName] = useState('')
   const [tabName, setTabName] = useState(t.name ?? '')
   const [host, setHost] = useState(t.host ?? '')
@@ -93,6 +102,7 @@ export function SessionDialog({ mode, initial, groups, agents, defaultShell, onC
         name: name.trim(),
         groupId: groupId && groupId !== NEW_GROUP ? groupId : null,
         newGroupName: groupId === NEW_GROUP ? newGroupName.trim() : null,
+        pcId: pcId || null,
         tab: {
           name: tabName.trim(),
           host: host.trim(),
@@ -139,6 +149,25 @@ export function SessionDialog({ mode, initial, groups, agents, defaultShell, onC
               <span>名前</span>
               <input ref={first} value={name} onChange={(e) => setName(e.target.value)} placeholder="myapp" />
             </label>
+            {mode === 'new' && pcs.length > 1 ? (
+              <label>
+                <span>PC</span>
+                <select
+                  value={pcId}
+                  onChange={(e) => {
+                    setPcId(e.target.value)
+                    // グループは PC ごとなので選び直してもらう
+                    if (groupId !== NEW_GROUP) setGroupId('')
+                  }}
+                >
+                  {pcs.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
             <label>
               <span>グループ</span>
               <select value={groupId} onChange={(e) => setGroupId(e.target.value)}>

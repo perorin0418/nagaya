@@ -13,13 +13,20 @@
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "test": "vitest run",
     "capture": "node scripts/capture.mjs",
+    "build:web": "vite build --config vite.web.config.mts",
+    "build:relay": "vite build --config vite.relay.config.mts && node scripts/build-relay.mjs",
+    "build:pty-linux": "node scripts/build-pty-linux.mjs --install",
+    "build:relay-packages": "node scripts/build-relay-packages.mjs",
+    "dev:web": "vite --config vite.web.config.mts",
     "dist:win": "electron-vite build && electron-builder --win --x64",
-    "dist:linux": "electron-vite build && electron-builder --linux",
+    "dist:linux": "node scripts/build-pty-linux.mjs --install && electron-vite build && electron-builder --linux",
     "dist:mac": "electron-vite build && electron-builder --mac",
     "dist:win:zip": "electron-vite build && electron-builder --win zip --x64"
   },
   "dependencies": {
     "@xterm/addon-serialize": "^0.14.0",
+    "@xterm/addon-unicode11": "^0.9.0",
+    "@xterm/headless": "^6.0.0",
     "node-pty": "^1.1.0"
   },
   "devDependencies": {
@@ -28,9 +35,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.0",
     "@xterm/addon-fit": "^0.11.0",
-    "@xterm/addon-unicode11": "^0.9.0",
     "@xterm/addon-web-links": "^0.12.0",
-    "@xterm/headless": "^6.0.0",
     "@xterm/xterm": "^6.0.0",
     "electron": "^45.3.3",
     "electron-builder": "^26.18.0",

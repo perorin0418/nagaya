@@ -1,0 +1,40 @@
+# nagaya の中継機（コマンド版）の rpm・deb（scripts/build-relay-packages.mjs が作る）
+name: nagaya-relay
+arch: amd64
+platform: linux
+version: ${NAGAYA_VERSION}
+release: 1
+maintainer: perorin0418
+description: |
+  nagaya の中継機（コマンド版）。画面のない Linux で、ブラウザから Claude Code のセッションを見て操作できるようにする。
+  実行ファイル 1 つ（Node と依存を含む）と、systemd のユニット。
+homepage: https://github.com/perorin0418/nagaya
+license: MIT
+section: utils
+contents:
+  - src: ${NAGAYA_EXE}
+    dst: /usr/bin/nagaya-relay
+    file_info:
+      mode: 0755
+  - src: packaging/relay/nagaya-relay@.service
+    dst: /usr/lib/systemd/system/nagaya-relay@.service
+    file_info:
+      mode: 0644
+  - src: packaging/relay/nagaya-relay.service
+    dst: /usr/lib/systemd/user/nagaya-relay.service
+    file_info:
+      mode: 0644
+  - src: docs/relay.md
+    dst: /usr/share/doc/nagaya-relay/README.md
+    file_info:
+      mode: 0644
+  - src: LICENSE
+    dst: /usr/share/doc/nagaya-relay/LICENSE
+    file_info:
+      mode: 0644
+scripts:
+  postinstall: packaging/relay/postinstall.sh
+  preremove: packaging/relay/preremove.sh
+rpm:
+  group: Applications/System
+  summary: nagaya relay (browser access to Claude Code sessions)

@@ -1,4 +1,3 @@
-import { net } from 'electron'
 import { isNewer, parseRelease, type ReleaseInfo } from '@shared/version'
 
 const LATEST_URL = 'https://api.github.com/repos/perorin0418/nagaya/releases/latest'
@@ -19,6 +18,8 @@ export class UpdateChecker {
   constructor(
     private readonly current: string,
     private readonly onNewer: (release: ReleaseInfo) => void,
+    /** GitHub に聞くときの fetch（Electron では OS のプロキシに従う net.fetch を渡す） */
+    private readonly fetchFn: typeof fetch = (input, init) => fetch(input, init),
   ) {}
 
   start(): void {
@@ -38,7 +39,7 @@ export class UpdateChecker {
   async check(): Promise<CheckResult> {
     let release: ReleaseInfo | null
     try {
-      const res = await net.fetch(LATEST_URL, {
+      const res = await this.fetchFn(LATEST_URL, {
         headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'nagaya' },
         cache: 'no-store',
       })

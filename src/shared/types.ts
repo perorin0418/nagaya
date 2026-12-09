@@ -14,6 +14,8 @@ export interface SessionGroup {
   name: string
   /** 折りたたんでいるか */
   collapsed: boolean
+  /** どの PC（中継機）のものか（ブラウザ版で、いくつかの PC の一覧をまとめたときに付ける） */
+  pcId?: string
 }
 
 /** タブ1枚の設定（1枚につき端末が1つ。タブごとにホストが違ってもよい） */
@@ -57,6 +59,8 @@ export interface SessionConfig {
   tabs: TabConfig[]
   /** 並べて表示するタブの組（それぞれ2枚以上。1枚のタブが入るのは1つだけ） */
   splits: PaneNode[]
+  /** どの PC（中継機）のものか（ブラウザ版で、いくつかの PC の一覧をまとめたときに付ける） */
+  pcId?: string
 }
 
 /** 新しいセッション（最初のタブを1枚持つ） */
@@ -64,6 +68,23 @@ export interface NewSessionInput {
   name: string
   groupId: string | null
   tab: NewTabInput
+  /** 作る PC（ブラウザ版。PC の nagaya では使わない） */
+  pcId?: string
+}
+
+/** ブラウザ版のサイドバーに出す PC（中継機） */
+export interface PcView {
+  id: string
+  name: string
+  version: string
+  /** いまつながっているか */
+  online: boolean
+  /** 版が違って使えない */
+  incompatible: boolean
+  /** 名乗っているが、合言葉（暗号化の鍵）がなくてつないでいない */
+  locked: boolean
+  /** サイドバーで折りたたんでいるか */
+  collapsed: boolean
 }
 
 /** セッションの名前とグループ（セッションの編集で変えられるもの） */
@@ -159,4 +180,34 @@ export interface RulesPayload {
   dir: string
   ruleSets: RuleSetFile[]
   errors: string[]
+}
+
+/** リモート（ブラウザから見る・操作する）の状態（main → renderer） */
+export interface RemoteStatus {
+  /** つなぐ設定になっているか */
+  enabled: boolean
+  /** ブラウザ用の画面のサイトの URL */
+  siteUrl: string
+  /** ブラウザに出す、この PC の名前 */
+  pcName: string
+  username: string
+  /** ログイン済み（更新のトークンを持っている）か */
+  loggedIn: boolean
+  connection: 'connecting' | 'connected' | 'disconnected' | 'closed'
+  /** 切れた理由など */
+  detail: string
+  /** ブラウザで見られているタブの数 */
+  watching: number
+  /** 暗号化の合言葉を決めてあるか */
+  hasPassphrase: boolean
+}
+
+/** リモートのログインに使うもの（renderer → main） */
+export interface RemoteLoginInput {
+  siteUrl: string
+  username: string
+  password: string
+  pcName: string
+  /** 暗号化の合言葉（空なら今のまま。まだ決めていなければ必須） */
+  passphrase?: string
 }

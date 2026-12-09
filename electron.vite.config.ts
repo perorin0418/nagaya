@@ -1,6 +1,5 @@
 import { resolve } from 'node:path'
 import { defineConfig } from 'electron-vite'
-import react from '@vitejs/plugin-react'
 
 export default defineConfig({
   main: {
@@ -14,8 +13,9 @@ export default defineConfig({
     build: { externalizeDeps: true },
     resolve: { alias: { '@shared': resolve('src/shared') } },
   },
+  // PC の nagaya の画面は、トレイから開くリモート接続の設定の窓だけ（セッションの画面はブラウザ版。vite.web.config.mts）
   renderer: {
     resolve: { alias: { '@shared': resolve('src/shared') } },
-    plugins: [react()],
+    build: { rollupOptions: { input: { settings: resolve('src/renderer/settings.html') } } },
   },
 })

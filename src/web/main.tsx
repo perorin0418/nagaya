@@ -1,0 +1,136 @@
+/**
+ * nagaya のブラウザ版の入り口。
+ * ログイン → つながっているすべての PC（中継機）とのやり取りを始める → PC 版と同じ画面（renderer の App）を出す。
+ * サイドバーのいちばん上の階層が PC になる。
+ * 幅が狭い画面（スマホ）では、下にキーの列を出す
+ */
+import '@xterm/xterm/css/xterm.css'
+import '../renderer/src/styles.css'
+import './web.css'
+import { EventsClient, type ConnectionState, type WebSocketCtor } from '@shared/remote/appsync'
+import { parseSiteConfig, type SiteConfig } from '@shared/remote/site'
+import { terminals } from '../renderer/src/terminals'
+import '../renderer/src/termTheme' // テーマを先に当てる
+import { createRemoteApi } from './api'
+import { forgetLogin, resume, showLogin } from './auth'
+import { h } from './dom'
+import { browserKeyStore } from './keystore'
+import { MultiPc } from './multi'
+import { showUnlock } from './unlock'
+
+const root = document.getElementById('root')!
+
+async function loadSite(): Promise<SiteConfig> {
+  const res = await fetch('./config.json', { cache: 'no-store' })
+  if (!res.ok) throw new Error(`config.json を読めません（HTTP ${res.status}）`)
+  const site = parseSiteConfig(await res.json())
+  if (!site) throw new Error('config.json の形が違います')
+  return site
+}
+
+function newClientId(): string {
+  const a = new Uint8Array(8)
+  crypto.getRandomValues(a)
+  return `b-${[...a].map((b) => b.toString(16).padStart(2, '0')).join('')}`
+}
+
+
+async function boot(): Promise<void> {
+  let site: SiteConfig
+  try {
+    site = await loadSite()
+  } catch (e) {
+    root.replaceChildren(h('div', { class: 'fatal' }, (e as Error).message))
+    return
+  }
+  const keeper = (await resume(site)) ?? (await showLogin(root, site))
+  const clientId = newClientId()
+
+  // ---- 接続 ----
+  const banner = h('div', { class: 'conn-banner', hidden: '' })
+  document.body.append(banner)
+  let multi: MultiPc | null = null
+  const client = new EventsClient({
+    httpHost: site.httpHost,
+    realtimeHost: site.realtimeHost,
+    getToken: () => keeper.getToken(),
+    WebSocket: WebSocket as unknown as WebSocketCtor,
+    onState: (state, detail) => {
+      showBanner(state, detail)
+      if (state === 'connected') multi?.onConnected()
+    },
+  })
+
+  function showBanner(state: ConnectionState, detail?: string): void {
+    banner.hidden = state === 'connected'
+    banner.textContent = state === 'connecting' ? 'つないでいます…' : `切れています${detail ? `: ${detail}` : ''}`
+    banner.className = `conn-banner ${state}`
+  }
+
+  // ---- すべての PC（中継機）とのやり取りを始めて、画面を出す ----
+  multi = new MultiPc(client, clientId, browserKeyStore())
+  const m = multi
+  // 合言葉が要る PC が出てきたら、合言葉を聞く
+  multi.on({ locked: () => showUnlock(m) })
+  terminals.connect({
+    setWatched: (tabs) => m.setWatched(tabs),
+    input: (tab, d) => m.input(tab, d),
+    requestSize: (tab, c, r) => m.requestSize(tab, c, r),
+    forgetSize: (tab) => m.forgetSize(tab),
+    restart: (tab) => m.restart(tab),
+    explain: (tab) => m.explain(tab),
+    statusOf: (tab) => m.statusOf(tab),
+    clipboardWrite: (text) => void navigator.clipboard?.writeText(text).catch(() => undefined),
+    clipboardRead: async () => (await navigator.clipboard?.readText().catch(() => '')) ?? '',
+  })
+  window.nagaya = createRemoteApi({
+    multi,
+    logout: () => {
+      forgetLogin()
+      // 暗号化の鍵も消す（次は合言葉も入れ直し）
+      void m.forgetKeys().finally(() => location.reload())
+    },
+    unlock: () => showUnlock(m),
+  })
+  // ブラウザのタブが隠れている（後ろのタブ・最小化）あいだは、画面と出力を止める
+  const syncVisibility = (): void => m.setPaused(document.visibilityState === 'hidden')
+  document.addEventListener('visibilitychange', syncVisibility)
+  syncVisibility()
+  multi.start()
+  client.start()
+  root.replaceChildren()
+  const [{ createRoot }, { App }] = await Promise.all([import('react-dom/client'), import('../renderer/src/App')])
+  // StrictMode は使わない（端末を二重に作らないため）
+  createRoot(root).render(<App />)
+  addKeyBar()
+}
+
+/** スマホ用のキーの列（ソフトウェアキーボードにないキー） */
+function addKeyBar(): void {
+  const bar = h('div', { class: 'key-bar' })
+  const keys: [string, () => string][] = [
+    ['Esc', () => '\x1b'],
+    ['Tab', () => '\t'],
+    ['⇧Tab', () => '\x1b[Z'],
+    ['↑', () => terminals.cursorKey('up')],
+    ['↓', () => terminals.cursorKey('down')],
+    ['←', () => terminals.cursorKey('left')],
+    ['→', () => terminals.cursorKey('right')],
+    ['1', () => '1'],
+    ['2', () => '2'],
+    ['3', () => '3'],
+    ['Enter', () => '\r'],
+    ['^C', () => '\x03'],
+  ]
+  for (const [label, seq] of keys) {
+    const b = h('button', { class: 'key', tabindex: '-1' }, label)
+    // フォーカスを端末から奪わない（ソフトウェアキーボードを閉じない）
+    b.addEventListener('mousedown', (e) => e.preventDefault())
+    b.addEventListener('click', () => terminals.inputToFocused(seq()))
+    bar.append(b)
+  }
+  document.body.append(bar)
+  document.body.classList.add('has-key-bar')
+}
+
+void boot()

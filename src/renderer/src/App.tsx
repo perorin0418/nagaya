@@ -8,12 +8,14 @@ import {
   type AgentState,
   type FontSetting,
   type Layout,
+  type PcView,
   type SessionConfig,
   type SessionGroup,
   type Settings,
   type SplitDir,
   type TabConfig,
 } from '@shared/types'
+import { Board } from './Board'
 import { Dashboard } from './Dashboard'
 import { ExplainPanel } from './ExplainPanel'
 import { FontDialog } from './FontDialog'
@@ -40,7 +42,7 @@ type DialogState =
       /** tab-split: 分割の向き */
       split?: SplitDir
     }
-  | { kind: 'new-group'; moveSessionId?: string }
+  | { kind: 'new-group'; moveSessionId?: string; pcId?: string | null }
   | { kind: 'rename-group'; group: SessionGroup }
   | { kind: 'font' }
   | null
@@ -50,6 +52,8 @@ const tabInput = ({ id: _id, ...rest }: TabConfig) => rest
 
 export function App() {
   const [layout, setLayout] = useState<Layout>({ groups: [], sessions: [] })
+  /** PC（中継機）の一覧（サイドバーのいちばん上の階層） */
+  const [pcs, setPcs] = useState<PcView[]>(() => api.pcs())
   const [loaded, setLoaded] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   /** セッションごとに表示しているタブ（なければ最初のタブ。保存しない） */
@@ -76,6 +80,12 @@ export function App() {
   const [popped, setPopped] = useState<Record<string, true>>({})
   /** ダッシュボードを出しているか（端末の上に重ねて出す。保存しない） */
   const [dashboard, setDashboard] = useState(false)
+  /** ボード（状態ごとの列にカードを並べる）を出しているか */
+  const [board, setBoard] = useState(false)
+  /** ボードのカードから端末に来たか（端末の上に「ボードに戻る」を出す） */
+  const [fromBoard, setFromBoard] = useState(false)
+  /** タブごとの、今の状態になった時刻（ボードに経った時間を出すため） */
+  const [since, setSince] = useState<Record<string, number>>({})
   /** ダッシュボードで、キーボードの入力先になっているカードのタブ */
   const [panelTab, setPanelTab] = useState<string | null>(null)
   const toastTimer = useRef<number | undefined>(undefined)
@@ -105,6 +115,7 @@ export function App() {
   /** セッション（とタブ）を表示する */
   const show = useCallback((sessionId: string, tabId?: string | null) => {
     setDashboard(false)
+    setBoard(false)
     setSelectedId(sessionId)
     if (tabId) setActiveTabs((a) => (a[sessionId] === tabId ? a : { ...a, [sessionId]: tabId }))
   }, [])
@@ -131,6 +142,8 @@ export function App() {
     })
     const offState = terminals.onState(({ id, state }) => {
       const prev = statesRef.current[id]
+      // 状態が変わった時刻を覚える（開いた直後に届いた状態は、いつからか分からないので覚えない）
+      if (prev !== undefined && prev !== state) setSince((x) => ({ ...x, [id]: Date.now() }))
       statesRef.current = { ...statesRef.current, [id]: state }
       setStates(statesRef.current)
       // 見ていないあいだに作業が終わった（作業中 → 入力待ち）・確認待ちになったら未読にする
@@ -157,7 +170,12 @@ export function App() {
     })
     const offSelect = api.onSelectSession((sessionId, tabId) => show(sessionId, tabId))
     const offSettings = api.onSettingsChanged(applySettings)
+    // ほかのブラウザでセッション一覧が変わったら、こちらにも出す
+    const offLayout = api.onLayoutChanged(setLayout)
+    const offPcs = api.onPcsChanged(setPcs)
     return () => {
+      offLayout()
+      offPcs()
       offRules()
       offState()
       offConn()
@@ -185,7 +203,13 @@ export function App() {
   // 選択を main に知らせ、端末にフォーカスを移す
   useEffect(() => {
     if (!loaded) return
-    dashboardRef.current = dashboard
+    dashboardRef.current = dashboard || board
+    if (board) {
+      // ボードでは端末を出さないので、画面と出力は送ってもらわない（状態だけで動く）
+      visibleRef.current = []
+      api.reportSelected(selectedId, tabId, [])
+      return
+    }
     if (dashboard) {
       // ダッシュボードでは端末を見ていないので、未読はそのまま付ける（カードに出す）。
       // 確認待ちはカードに出るので、ウィンドウが前面にあれば通知は出さない（main にはすべてのタブを見ていると伝える）
@@ -200,12 +224,20 @@ export function App() {
     visibleRef.current = ids
     if (document.hasFocus()) markRead(ids)
     if (tabId) requestAnimationFrame(() => terminals.focus(tabId))
-  }, [selectedId, tabId, visibleKey, loaded, markRead, dashboard, allTabIds, panelTab])
+  }, [selectedId, tabId, visibleKey, loaded, markRead, dashboard, board, allTabIds, panelTab])
 
-  const secs = useMemo(() => toSections(layout), [layout])
+  // PC ごとに、グループとセッションを並べる
+  const pcSections = useMemo(
+    () =>
+      pcs.map((pc) => {
+        const l = { groups: layout.groups.filter((g) => g.pcId === pc.id), sessions: layout.sessions.filter((s) => s.pcId === pc.id) }
+        return { pc, sections: pc.online ? toSections(l) : [], hasGroups: l.groups.length > 0 }
+      }),
+    [pcs, layout],
+  )
 
-  // サイドバーと同じ並びで前後のセッションへ（折りたたんだグループの中も含める）
-  const ordered = useMemo(() => secs.flatMap((s) => s.sessions), [secs])
+  // サイドバーと同じ並びで前後のセッションへ（折りたたんだグループ・PC の中も含める）
+  const ordered = useMemo(() => pcSections.flatMap((p) => p.sections.flatMap((s) => s.sessions)), [pcSections])
   const step = useCallback(
     (d: number) => {
       if (ordered.length === 0) return
@@ -235,15 +267,19 @@ export function App() {
   }, [selectedId])
 
   const newSession = useCallback(
-    (groupId?: string | null) => {
+    (groupId?: string | null, pcId?: string | null) => {
+      const gid = groupId === undefined ? (pcId ? null : (selected?.groupId ?? null)) : groupId
       setDialog({
         kind: 'session',
         mode: 'new',
-        // 既定のグループは、選んでいるセッションのグループ
-        initial: { groupId: groupId === undefined ? (selected?.groupId ?? null) : groupId },
+        // 既定のグループ・PC は、選んでいるセッションのもの
+        initial: {
+          groupId: gid,
+          pcId: pcId ?? groups.find((g) => g.id === gid)?.pcId ?? selected?.pcId ?? null,
+        },
       })
     },
-    [selected],
+    [selected, groups],
   )
 
   /** タブを足すダイアログ（表示しているタブの設定を写しておく。名前は空にする） */
@@ -278,7 +314,7 @@ export function App() {
     () =>
       api.onMenu((action) => {
         if (action === 'new-session') newSession()
-        else if (action === 'new-group') setDialog({ kind: 'new-group' })
+        else if (action === 'new-group') setDialog({ kind: 'new-group', pcId: selected?.pcId ?? null })
         else if (action === 'new-tab') newTab(selected)
         else if (action === 'toggle-explain') setExplain((v) => !v)
         else if (action === 'save-screen') void saveScreen()
@@ -287,7 +323,14 @@ export function App() {
         else if (action === 'next-tab') stepTab(1)
         else if (action === 'prev-tab') stepTab(-1)
         else if (action === 'font-settings') setDialog({ kind: 'font' })
-        else if (action === 'toggle-dashboard') setDashboard((v) => !v)
+        else if (action === 'toggle-dashboard') {
+          setBoard(false)
+          setDashboard((v) => !v)
+        } else if (action === 'toggle-board') {
+          setDashboard(false)
+          setFromBoard(false)
+          setBoard((v) => !v)
+        }
       }),
     [saveScreen, step, stepTab, newSession, newTab, selected],
   )
@@ -353,11 +396,13 @@ export function App() {
   async function submitSession(r: SessionDialogResult) {
     if (dialog?.kind !== 'session') return
     let groupId = r.groupId
-    if (r.newGroupName) groupId = (await api.createGroup(r.newGroupName)).group.id
+    // グループは、セッションと同じ PC に作る
+    const pcId = r.pcId ?? sessions.find((s) => s.id === dialog.sessionId)?.pcId ?? null
+    if (r.newGroupName) groupId = (await api.createGroup(r.newGroupName, pcId)).group.id
     const meta = { name: r.name, groupId }
     switch (dialog.mode) {
       case 'new': {
-        const { session, layout } = await api.createSession({ ...meta, tab: r.tab })
+        const { session, layout } = await api.createSession({ ...meta, tab: r.tab, pcId: pcId ?? undefined })
         setLayout(layout)
         setSelectedId(session.id)
         break
@@ -397,7 +442,8 @@ export function App() {
 
   async function submitGroup(name: string) {
     if (dialog?.kind === 'new-group') {
-      const { group, layout } = await api.createGroup(name)
+      const pcId = dialog.moveSessionId ? sessions.find((s) => s.id === dialog.moveSessionId)?.pcId : dialog.pcId
+      const { group, layout } = await api.createGroup(name, pcId ?? null)
       setLayout(dialog.moveSessionId ? await api.moveSession(dialog.moveSessionId, group.id, null) : layout)
     } else if (dialog?.kind === 'rename-group') {
       setLayout(await api.renameGroup(dialog.group.id, name))
@@ -472,6 +518,12 @@ export function App() {
     }
   }
 
+  async function pcMenu(pcId: string) {
+    const action = await api.pcMenu(pcId)
+    if (action?.type === 'new-session') newSession(null, pcId)
+    else if (action?.type === 'new-group') setDialog({ kind: 'new-group', pcId })
+  }
+
   async function groupMenu(id: string) {
     const action = await api.groupMenu(id)
     const g = groups.find((x) => x.id === id)
@@ -488,20 +540,31 @@ export function App() {
   return (
     <div className="app">
       <Sidebar
-        sections={secs}
-        hasGroups={groups.length > 0}
+        pcs={pcSections}
+        onPcMenu={(id) => void pcMenu(id)}
+        onTogglePc={(pc) => api.setPcCollapsed(pc.id, !pc.collapsed)}
         states={states}
         unread={unread}
         conns={conns}
         selectedId={selectedId}
         onSelect={(id) => {
           setDashboard(false)
+          setBoard(false)
           setSelectedId(id)
         }}
         dashboard={dashboard}
-        onToggleDashboard={() => setDashboard((v) => !v)}
+        onToggleDashboard={() => {
+          setBoard(false)
+          setDashboard((v) => !v)
+        }}
+        board={board}
+        onToggleBoard={() => {
+          setDashboard(false)
+          setFromBoard(false)
+          setBoard((v) => !v)
+        }}
+        onAppMenu={() => api.showAppMenu()}
         onNewSession={() => newSession()}
-        onNewGroup={() => setDialog({ kind: 'new-group' })}
         onSessionMenu={sessionMenu}
         onGroupMenu={groupMenu}
         onToggleGroup={(g) => void api.setGroupCollapsed(g.id, !g.collapsed).then(setLayout)}
@@ -514,6 +577,19 @@ export function App() {
         {selected && tab ? (
           <>
             <div className="bar">
+              {fromBoard && !board ? (
+                <button
+                  className="tool back-to-board"
+                  onClick={() => {
+                    setFromBoard(false)
+                    setDashboard(false)
+                    setBoard(true)
+                  }}
+                  title="ボードに戻る"
+                >
+                  ‹ ボードに戻る
+                </button>
+              ) : null}
               <strong className="title">
                 {group ? <span className="title-group">{group.name} / </span> : null}
                 {tab.host ? `${tab.host} / ` : ''}
@@ -604,7 +680,7 @@ export function App() {
         </div>
         <Dashboard
           visible={dashboard && loaded}
-          sections={secs}
+          sections={pcSections.flatMap((x) => x.sections)}
           states={states}
           unread={unread}
           conns={conns}
@@ -614,12 +690,26 @@ export function App() {
           onWatch={setPanelTab}
           onClose={() => setDashboard(false)}
         />
+        <Board
+          visible={board && loaded}
+          pcs={pcSections}
+          states={states}
+          unread={unread}
+          conns={conns}
+          since={since}
+          onOpen={(sessionId, id) => {
+            show(sessionId, id)
+            setFromBoard(true)
+          }}
+          onClose={() => setBoard(false)}
+        />
       </section>
       {dialog?.kind === 'session' ? (
         <SessionDialog
           mode={dialog.mode}
           initial={dialog.initial}
           groups={groups}
+          pcs={pcs.filter((p) => p.online && !p.incompatible)}
           agents={agents}
           defaultShell={info?.defaultShell ?? ''}
           onCancel={() => setDialog(null)}

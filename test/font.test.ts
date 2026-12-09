@@ -43,13 +43,13 @@ describe('normalizeFont（フォントの設定を直す）', () => {
 describe('fontFamilyCss（xterm.js に渡す font-family）', () => {
   it('空なら既定のフォントだけ', () => {
     expect(fontFamilyCss('')).toBe(
-      '"Cascadia Mono", Consolas, "BIZ UDGothic", "MS Gothic", "Noto Sans Mono CJK JP", ui-monospace, monospace',
+      '"JetBrains Mono", "BIZ UDGothic", "Cascadia Mono", Consolas, "MS Gothic", ui-monospace, monospace',
     )
   })
 
   it('名前を引用符で囲み、既定のフォントを後ろに付ける', () => {
     expect(fontFamilyCss('HackGen Console NF, monospace')).toBe(
-      '"HackGen Console NF", monospace, "Cascadia Mono", Consolas, "BIZ UDGothic", "MS Gothic", "Noto Sans Mono CJK JP", ui-monospace',
+      '"HackGen Console NF", monospace, "JetBrains Mono", "BIZ UDGothic", "Cascadia Mono", Consolas, "MS Gothic", ui-monospace',
     )
   })
 
