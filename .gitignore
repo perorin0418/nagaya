@@ -5,6 +5,7 @@ dist/
 captures/
 dist-web/
 dist-test2/
-dist-relay/
+dist-service/
+dist-cli/
 dist-linux/
 build/native/

@@ -160,14 +160,14 @@ SSH が不意に切れたとき（ssh の終了コードが **255** のとき）
 新しい版が見つかると「ヘルプ → 再起動して nagaya x.y.z に更新…」が出る（「更新を確認…」のダイアログにも「再起動して更新…」のボタンが出る）。
 
 1. 確認のダイアログが出る（動いているタブのプロセスはすべて終わる）
-2. リリースの `nagaya-<版>-win-x64.zip` をダウンロードする。進み具合はタスクバーとヘルプのメニューに出る。
+2. リリースの `nagaya-tray-<版>-win-x64.zip` をダウンロードする。進み具合はタスクバーとヘルプのメニューに出る。
    ダウンロードしたものは、リリースの大きさと SHA-256（GitHub が出している値）で確かめる
 3. 端末の表示を残して nagaya を終わり、裏で PowerShell のスクリプトが zip を展開して、今の nagaya のフォルダーに上書きする
 4. nagaya が起動し直す。うまくいけば「nagaya x.y.z に更新しました」と通知し、失敗すれば理由とログの場所をダイアログで出す（失敗しても前の版のまま起動する）
 
-- 使えるのは、Windows で zip を展開して使っているとき（NSIS でインストールしたときも、フォルダーに書き込めれば使える）。macOS・Linux・開発中の起動、nagaya のフォルダーに書き込めないとき、リリースに zip がないときは、リリースのページを開くよう案内する
+- 使えるのは、Windows で zip を展開して使っているとき（NSIS でインストールしたときも、フォルダーに書き込めれば使える）。macOS・開発中の起動、nagaya のフォルダーに書き込めないとき、リリースに zip がないときは、リリースのページを開くよう案内する
 - 前の版にしかないファイルは消さない（フォルダーに置いた自分のファイルを消さないように）
-- フォルダーの名前（`nagaya-0.5.0-win-x64` など）は変わらない
+- フォルダーの名前（`nagaya-tray-1.0.0-win-x64` など）は変わらない
 - 展開と上書きのあいだ（数秒〜数十秒）は何も出ない
 - 作業用のファイルは `%TEMP%\nagaya-update\` に置く（うまくいったら消す。失敗したときは `update.log` を残す）
 
@@ -201,11 +201,11 @@ SSH が不意に切れたとき（ssh の終了コードが **255** のとき）
 
 （macOS では Ctrl の代わりに Cmd。コピー・貼り付けは Cmd+C / Cmd+V）
 
-設定ファイルの場所（Electron の `userData`）:
+設定ファイルの場所（タスクトレイ版 `nagaya-tray` の、Electron の `userData`）:
 
-- Windows: `%APPDATA%\nagaya\`
-- macOS: `~/Library/Application Support/nagaya/`
-- Linux: `~/.config/nagaya/`
+- Windows: `%APPDATA%\nagaya-tray\`
+- macOS: `~/Library/Application Support/nagaya-tray/`
+- Linux の `nagaya-service`: `~/.config/nagaya-service/`（[docs/service.md](docs/service.md)）
 
 ここに `sessions.json`（セッション・グループの一覧とテーマの設定）、`rules/`（利用者の判定ルール）、`screens/`（前回の表示）、`remote.json`（リモート接続の設定）が置かれる。
 
@@ -222,18 +222,18 @@ AWS に自前のサーバーは置かない。PC からの通信は外向きの 
 
 - **AWS への配置**は [infra/README.md](infra/README.md) の手順で行う（スクリプト1本。ユーザーも作る）
 - **中継機の種類**:
-  - Windows: タスクトレイ版（Electron。zip）
-  - Linux のデスクトップ: タスクトレイ版（Electron。AppImage）。トレイの出し方はデスクトップ環境による（GNOME では AppIndicator の拡張が要る）。
-    OS の鍵の仕組み（Secret Service など）がなければ、更新のトークンと合言葉はファイル（本人だけが読める）にそのまま置く。「アップデートして再起動」は使えない（新しい AppImage に入れ替える）
-  - Linux のサーバー（画面なし）: コマンド版 `nagaya-relay`（Electron を使わない、実行ファイル 1 つ。systemd で常駐させる）。入れ方と使い方は [docs/relay.md](docs/relay.md)。
-    Claude Code を動かしている Linux ホストに直接置けば、SSH を通さずにセッションを動かせる
+  - Windows・macOS: タスクトレイ版 `nagaya-tray`（Electron。Windows は zip とインストーラー）
+  - Linux: 画面のない中継機 `nagaya-service`（Electron を使わない、実行ファイル 1 つ。systemd で常駐させる）。入れ方と使い方は [docs/service.md](docs/service.md)。
+    Claude Code を動かしている Linux ホストに直接置けば、SSH を通さずにセッションを動かせる。Linux のデスクトップ向けのタスクトレイ版はない
+- **自動操作（bot）**: 動いている中継機は、同じ PC のプログラムからコマンドで操作できる（セッションの作成・削除、状態の待ち合わせ、入力、画面の読み出しなど）。
+  操作のコマンド `nagaya-cli`（Linux・Windows。`nagaya-cli session create ...` など）を使う。[docs/cli.md](docs/cli.md)
 - **PC の側**: 起動するとタスクトレイに入る（窓は出ない）。初回は「リモート接続の設定」の窓が出るので、サイトの URL・ユーザー名・パスワード・この PC の名前を入れて「ログインしてつなぐ」。
   パスワードは保存しない（ログインで受け取った更新のトークンを、OS の仕組みで暗号化して `remote.json` に置く。30 日で切れる）。
   トレイのメニュー（Windows は左クリックでも出る）: ブラウザで開く・リモート接続の設定・ブラウザからの接続を受け付ける（オン・オフ）・更新・ルールのフォルダーを開く・終了
 - **ブラウザの側**: サイトの URL を開いてログインする。画面は以前の PC 版と同じで、すべての操作をブラウザで行える
   - サイドバーのいちばん上の階層が **PC（中継機）** で、その下にグループとセッションが並ぶ。つながっているすべての PC を同時に見られる（クリックで開閉、右クリックで「この PC に新しいセッション・新しいグループ・アップデートして再起動」）。
     「アップデートして再起動」は、PC の nagaya に新しい版があって更新できるときだけ押せる（押せない理由を横に出す）。PC が新しい版をダウンロードして起動し直し、自動でつなぎ直す
-    （動いているタブのプロセスは終わり、表示は設定に従って残す）。更新できるのは Windows の zip 版で、実行ファイルが nagaya.exe のときだけ。
+    （動いているタブのプロセスは終わり、表示は設定に従って残す）。更新できるのは Windows の zip 版で、実行ファイルが nagaya-tray.exe のときだけ。
     一度つながった PC は、切れても「オフライン」として残る（右クリックの「一覧から外す」で消せる）
   - **ボード**（サイドバー右上の列のアイコン、≡ →「ボード」、Ctrl+Shift+K）: タブ 1 枚をカード 1 枚にして、状態ごとの列（確認待ち・作業中・入力待ち・その他）に並べる。
     カードにはセッション名・タブ・ホスト・PC・未読と、その状態になってからの時間（ブラウザで開いてから変わったものだけ）を出す。
@@ -382,6 +382,10 @@ src/
     update.ts   新しい版の確認（GitHub のリリースを定期的に見る）
     host/       端末（terminals.ts: 画面のない xterm で判定・復元・再接続）と、ブラウザから呼べる機能（api.ts）
     remote/     リモートの中継機（relay.ts: AppSync Events との中継、service.ts: 設定・ログイン・接続）
+    control/    操作の窓口（同じ PC のプログラムから操作する。protocol.ts: 通り道と合い言葉の確かめ合い、
+                server.ts: 待ち受け、api.ts: 呼べる機能、resolve.ts: 名前でのセッション・タブの指定とキー）
+  cli/        1 つの実行ファイルにするもの（service.ts: nagaya-service の入り口、cli.ts: nagaya-cli の入り口、
+              ctl.ts・ctl-client.ts: 操作のコマンドと窓口につなぐ側、native.ts: 実行ファイルに埋め込んだ部品の取り出し）
   preload/    設定の窓に公開する API（window.nagayaSettings）
   renderer/   React の画面（ブラウザ版で使う）
     src/terminals.ts  タブごとの xterm.js。PC から届く画面と出力を出し、打った文字を PC に送る（React の外で持つ）
@@ -490,7 +494,7 @@ Windows で:
 npm run dist:win
 ```
 
-`dist/` に NSIS のインストーラー（`nagaya-<版>-setup.exe`）と zip（`nagaya-<版>-win-x64.zip`）ができる。
+`dist/` に NSIS のインストーラー（`nagaya-tray-<版>-setup.exe`）と zip（`nagaya-tray-<版>-win-x64.zip`）ができる。
 
 Linux から Windows 向けの zip だけを作るには:
 
@@ -500,18 +504,19 @@ npm run dist:win:zip
 
 （Linux から NSIS も作るには 32 ビット版も含めた wine が要る。作者のコンテナでは wine の中でインストーラーの生成が止まったので、NSIS は Windows で作る）
 
-Linux 向けは Linux（x64）で作る。node-pty には Linux 向けのビルド済みのものがないので、
+`nagaya-service` と `nagaya-cli` は Linux（x64）で作る。node-pty には Linux 向けのビルド済みのものがないので、
 古い Linux でも動くよう、Zig（pip の ziglang。`~/.cache/nagaya-build/` に入れる）で glibc 2.28 向けにビルドしたものを使う
 （`scripts/build-pty-linux.mjs`。python3 と make が要る）:
 
 ```bash
-npm run dist:linux    # デスクトップ向け: dist/nagaya-<版>.AppImage
-npm run build:relay   # サーバー向けのコマンド版: dist-relay/nagaya-relay-<版>-linux-x64（実行ファイル 1 つ。docs/relay.md）
-npm run build:relay-packages   # その rpm と deb（systemd のユニット入り。nfpm を使う。なければ go install で入れる）
+npm run build:service   # dist-service/nagaya-service-<版>-linux-x64（実行ファイル 1 つ。docs/service.md）
+npm run build:cli       # dist-cli/nagaya-cli-<版>-linux-x64 と nagaya-cli-<版>-win-x64.exe（docs/cli.md）
+npm run build:service-packages   # dist-service/ に rpm と deb（nagaya-service・nagaya-cli・systemd のユニット。nfpm を使う。なければ go install で入れる）
 ```
 
-コマンド版は、Node の公式の Linux 用（24 系の最新の LTS）をダウンロードし、Node の単一実行ファイル（SEA）の仕組みで、
-束ねたプログラム・node-pty の部品・判定ルールを埋め込んで作る（`scripts/build-relay.mjs`）。
+どれも、Node の公式の実行ファイル（24 系の最新の LTS。nagaya-cli の Windows 用は node.exe）をダウンロードし、
+Node の単一実行ファイル（SEA）の仕組みで、束ねたプログラムを埋め込んで作る（`scripts/build-sea.mjs`）。
+nagaya-service には、node-pty の部品と判定ルールも埋め込む。`build:service`・`build:cli` は、それぞれ出力のフォルダーを空にしてから作る。
 
 ## 未決事項・制限
 

@@ -61,10 +61,19 @@ export interface SessionConfig {
   splits: PaneNode[]
   /** どの PC（中継機）のものか（ブラウザ版で、いくつかの PC の一覧をまとめたときに付ける） */
   pcId?: string
+  /** 作り手などの印（キーと値。操作の窓口から作ったセッションを見分ける。画面には出さない） */
+  labels?: Record<string, string>
+  /** すべてのタブのプロセスが終わったら、セッションごと消す */
+  removeOnExit?: boolean
+  /** この時刻（エポックミリ秒）を過ぎたら、セッションごと消す */
+  expiresAt?: number
 }
 
+/** セッションの、操作の窓口から付けるもの（印・自動で消す条件） */
+export type SessionExtras = Pick<SessionConfig, 'labels' | 'removeOnExit' | 'expiresAt'>
+
 /** 新しいセッション（最初のタブを1枚持つ） */
-export interface NewSessionInput {
+export interface NewSessionInput extends SessionExtras {
   name: string
   groupId: string | null
   tab: NewTabInput

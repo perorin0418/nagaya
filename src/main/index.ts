@@ -21,11 +21,16 @@ import {
 import type { RemoteLoginInput } from '@shared/types'
 import icon from '../../resources/icon.png?asset'
 import { createCore } from './core'
+import { TRAY_NAME, trayDataDir } from './paths'
 import { downloadUpdate, launchUpdater, selfUpdateUnsupported, takeUpdateResult } from './selfUpdate'
 import { UpdateChecker } from './update'
 import type { ReleaseInfo } from '@shared/version'
 
 const APP_ID = 'io.github.perorin0418.nagaya'
+
+// 名前と設定の場所を nagaya-tray にそろえる（二重起動の確かめも、設定の場所で行うので、その前に）
+app.setName(TRAY_NAME)
+app.setPath('userData', trayDataDir())
 
 // 2つ目を起動したら、1つ目の設定の窓を出して終わる（同じセッションが二重に起動しないように）
 if (!app.requestSingleInstanceLock()) {
@@ -65,6 +70,7 @@ function main(): void {
       updateTray()
     },
     onTabsChanged: () => updateTray(),
+    log: (m) => console.log(m),
     updateStatus: () => updateStatus(),
     // ブラウザから頼まれた更新。ダウンロードには時間がかかるので、始めたことだけをすぐ返す
     updateAndRestart: async () => {

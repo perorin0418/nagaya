@@ -4,8 +4,8 @@
  * 1. リリースの zip を一時フォルダーにダウンロードし、大きさと SHA-256 を確かめる
  * 2. PowerShell のスクリプトを切り離して起動し、nagaya は終わる
  * 3. スクリプトは nagaya が終わるのを待って zip を展開し、今のフォルダーに上書きして、nagaya を起動し直す
- *    - 待っても nagaya のフォルダーの実行ファイル（nagaya.exe・OpenConsole.exe など）が残っていれば、強制終了する
- *    - 上書きのあと、nagaya.exe と app.asar が新しい版と同じか確かめる
+ *    - 待っても nagaya のフォルダーの実行ファイル（nagaya-tray.exe・OpenConsole.exe など）が残っていれば、強制終了する
+ *    - 上書きのあと、nagaya-tray.exe と app.asar が新しい版と同じか確かめる
  *    - 古い nagaya がまだ動いていれば、起動し直さない（二重起動の防止で新しい版がすぐ終わるため）
  * 4. 結果（ok・エラー）は userData/update-result.txt に書き、次に起動した nagaya が読む
  *
@@ -28,7 +28,7 @@ const workDir = (): string => join(app.getPath('temp'), 'nagaya-update')
 export function selfUpdateUnsupported(): string | null {
   if (process.platform !== 'win32') return 'Windows の版だけが対応しています'
   if (!app.isPackaged) return '開発中の起動では使えません'
-  if (basename(process.execPath).toLowerCase() !== 'nagaya.exe') return '実行ファイルの名前が nagaya.exe ではありません'
+  if (basename(process.execPath).toLowerCase() !== 'nagaya-tray.exe') return '実行ファイルの名前が nagaya-tray.exe ではありません'
   try {
     accessSync(dirname(process.execPath), constants.W_OK)
   } catch {
@@ -71,7 +71,7 @@ const SCRIPT = String.raw`param(
 $ErrorActionPreference = 'Stop'
 $log = Join-Path (Split-Path $Zip) 'update.log'
 function Log($m) { Add-Content -LiteralPath $log -Value ("[" + (Get-Date -Format s) + "] " + $m) -Encoding UTF8 }
-# processes whose executable is under the nagaya folder (nagaya.exe, OpenConsole.exe, winpty-agent.exe, ...)
+# processes whose executable is under the nagaya folder (nagaya-tray.exe, OpenConsole.exe, winpty-agent.exe, ...)
 $prefix = $Dest.TrimEnd('\') + '\'
 function Left {
   @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
@@ -116,16 +116,16 @@ try {
   }
   if (-not $expanded) { Expand-Archive -LiteralPath $Zip -DestinationPath $stage -Force }
   $src = $stage
-  if (-not (Test-Path -LiteralPath (Join-Path $src 'nagaya.exe'))) {
+  if (-not (Test-Path -LiteralPath (Join-Path $src 'nagaya-tray.exe'))) {
     $dirs = @(Get-ChildItem -LiteralPath $stage -Directory)
     if ($dirs.Count -eq 1) { $src = $dirs[0].FullName }
   }
-  if (-not (Test-Path -LiteralPath (Join-Path $src 'nagaya.exe'))) { throw 'nagaya.exe was not found in the zip' }
+  if (-not (Test-Path -LiteralPath (Join-Path $src 'nagaya-tray.exe'))) { throw 'nagaya-tray.exe was not found in the zip' }
   Log "copy $src -> $Dest"
   & robocopy $src $Dest /E /R:20 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
   if ($LASTEXITCODE -ge 8) { throw ("robocopy failed (exit code " + $LASTEXITCODE + ")") }
   # (3) make sure the main files were really replaced
-  foreach ($rel in @('nagaya.exe', 'resources\app.asar')) {
+  foreach ($rel in @('nagaya-tray.exe', 'resources\app.asar')) {
     $a = Join-Path $src $rel
     if (-not (Test-Path -LiteralPath $a)) { continue }
     $b = Join-Path $Dest $rel

@@ -1,20 +1,22 @@
 #!/usr/bin/env node
 /**
- * nagaya の中継機（コマンド版）。画面のない Linux（サーバー）で、Electron を使わずに動かす。
- * 中身は Electron 版と同じ（src/main/core.ts）。設定は ~/.config/nagaya-relay/（NAGAYA_RELAY_DIR で変えられる）。
+ * nagaya-service: 画面のない Linux（サーバー）で動かす中継機。Electron を使わない。
+ * 中身はタスクトレイ版（nagaya-tray）と同じ（src/main/core.ts）。設定は ~/.config/nagaya-service/（NAGAYA_SERVICE_DIR で変えられる）。
+ * 動いている中継機の操作（セッションの作成など）は nagaya-cli が受け持つ（src/cli/cli.ts）。
  *
- *   nagaya-relay login            ログインし、通信の暗号化の合言葉を決める
- *   nagaya-relay run              動かす（systemd などから。Ctrl+C か SIGTERM で終わる）
- *   nagaya-relay passphrase       合言葉を変える
- *   nagaya-relay status           ログイン・接続の設定を出す
- *   nagaya-relay logout           ログアウトする
- *   nagaya-relay install-service  systemd（ユーザー）のユニットを置く
+ *   nagaya-service login            ログインし、通信の暗号化の合言葉を決める
+ *   nagaya-service run              動かす（systemd などから。Ctrl+C か SIGTERM で終わる）
+ *   nagaya-service passphrase       合言葉を変える
+ *   nagaya-service status           ログイン・接続の設定を出す
+ *   nagaya-service logout           ログアウトする
+ *   nagaya-service install-service  systemd（ユーザー）のユニットを置く
  */
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createCore } from '../main/core'
+import { CLI_NAME, SERVICE_NAME, serviceDataDir } from '../main/paths'
 import { bundledRulesDir, isSingleExecutable } from './native'
 import type { FetchLike } from '@shared/remote/cognito'
 
@@ -23,11 +25,7 @@ declare const __NAGAYA_VERSION__: string
 
 const here = dirname(fileURLToPath(import.meta.url))
 
-function dataDir(): string {
-  if (process.env.NAGAYA_RELAY_DIR) return resolve(process.env.NAGAYA_RELAY_DIR)
-  const base = process.env.XDG_CONFIG_HOME || join(homedir(), '.config')
-  return join(base, 'nagaya-relay')
-}
+const dataDir = serviceDataDir
 
 const fetchFn: FetchLike = (url, init) =>
   fetch(url, init.method === 'GET' ? { method: 'GET', headers: init.headers } : init).then((r) => ({
@@ -41,23 +39,26 @@ function log(msg: string): void {
   process.stdout.write(`${at} ${msg}\n`)
 }
 
-function makeCore(onStatus?: () => void) {
+function makeCore(onStatus?: () => void, control = false) {
   return createCore({
     onStatus,
+    // 操作の窓口は、動かすとき（run）だけ開く
+    control,
+    log,
     dataDir: dataDir(),
     bundledRules: bundledRulesDir(existsSync(join(here, 'rules')) ? join(here, 'rules') : join(here, '..', 'rules')),
     version: VERSION,
     fetch: fetchFn,
-    // コマンド版には OS の鍵の仕組みがないので、ファイル（中の人だけが読める 600）にそのまま置く
+    // nagaya-service には OS の鍵の仕組みがないので、ファイル（中の人だけが読める 600）にそのまま置く
     secrets: { available: () => false, encrypt: (v) => v, decrypt: (v) => v },
     updateStatus: async () => ({
       current: VERSION,
       latest: null,
-      blocker: 'コマンド版は、新しい版を入れ直して更新してください',
+      blocker: `${SERVICE_NAME} は、新しい版を入れ直して更新してください`,
       progress: null,
     }),
     updateAndRestart: async () => {
-      throw new Error('コマンド版は、新しい版を入れ直して更新してください')
+      throw new Error(`${SERVICE_NAME} は、新しい版を入れ直して更新してください`)
     },
   })
 }
@@ -144,7 +145,7 @@ async function login(args: string[]): Promise<void> {
   const s = await core.remote.login({ siteUrl, username, password, pcName, passphrase })
   core.remote.stop()
   console.log(`ログインしました（${s.username}・この PC の名前: ${s.pcName}）。`)
-  console.log('nagaya-relay run で動かします（systemd で常駐させるなら nagaya-relay install-service）。動いているなら、起動し直してください。')
+  console.log('nagaya-service run で動かします（systemd で常駐させるなら nagaya-service install-service）。動いているなら、起動し直してください。')
 }
 
 async function passphrase(): Promise<void> {
@@ -183,14 +184,14 @@ function run(): void {
     const line = `接続: ${s.connection}${s.detail ? `（${s.detail}）` : ''}・見られているタブ ${s.watching}`
     if (line !== last) log((last = line))
   }
-  const core = makeCore(report)
+  const core = makeCore(report, true)
   const st = core.remote.status()
   if (!st.loggedIn || !st.hasPassphrase) {
-    console.error('先に nagaya-relay login で、ログインと合言葉の設定をしてください。')
+    console.error('先に nagaya-service login で、ログインと合言葉の設定をしてください。')
     process.exit(2)
   }
   if (!st.enabled) core.remote.setEnabled(true)
-  log(`nagaya-relay ${VERSION} を起動しました（設定: ${dataDir()}）`)
+  log(`nagaya-service ${VERSION} を起動しました（設定: ${dataDir()}）`)
   core.start()
   let stopping = false
   const stop = (sig: string): void => {
@@ -207,25 +208,25 @@ function run(): void {
 
 function installService(): void {
   // rpm・deb で入れたときは、パッケージのユニットを使う
-  if (existsSync('/usr/lib/systemd/system/nagaya-relay@.service')) {
+  if (existsSync('/usr/lib/systemd/system/nagaya-service@.service')) {
     console.log('パッケージで入れたユニットがあります。次のどちらかで常駐させます:')
-    console.log(`  sudo systemctl enable --now nagaya-relay@${process.env.USER ?? '<ユーザー名>'}   # OS の起動と同時に動かす`)
-    console.log('  systemctl --user enable --now nagaya-relay               # このユーザーのサービスとして動かす（ログアウト後も動かすには sudo loginctl enable-linger）')
+    console.log(`  sudo systemctl enable --now nagaya-service@${process.env.USER ?? '<ユーザー名>'}   # OS の起動と同時に動かす`)
+    console.log('  systemctl --user enable --now nagaya-service               # このユーザーのサービスとして動かす（ログアウト後も動かすには sudo loginctl enable-linger）')
     return
   }
   const dir = join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'systemd', 'user')
-  const file = join(dir, 'nagaya-relay.service')
+  const file = join(dir, 'nagaya-service.service')
   // 1 つの実行ファイルなら、それ自身を動かす（node で .cjs を動かしているなら node と .cjs）
   const exec = isSingleExecutable() ? process.execPath : `${process.execPath} ${fileURLToPath(import.meta.url)}`
   const unit = `[Unit]
-Description=nagaya relay (ブラウザから Claude Code のセッションを見る・操作する中継機)
+Description=nagaya-service (ブラウザから Claude Code のセッションを見る・操作する中継機)
 After=network-online.target
 
 [Service]
 ExecStart=${exec} run
 Restart=on-failure
 RestartSec=5
-${process.env.NAGAYA_RELAY_DIR ? `Environment=NAGAYA_RELAY_DIR=${dataDir()}\n` : ''}
+${process.env.NAGAYA_SERVICE_DIR ? `Environment=NAGAYA_SERVICE_DIR=${dataDir()}\n` : ''}
 [Install]
 WantedBy=default.target
 `
@@ -234,16 +235,16 @@ WantedBy=default.target
   console.log(`置きました: ${file}`)
   console.log('次のコマンドで常駐させます:')
   console.log('  systemctl --user daemon-reload')
-  console.log('  systemctl --user enable --now nagaya-relay')
+  console.log('  systemctl --user enable --now nagaya-service')
   console.log('ログアウトしても動かし続けるには（一度だけ）:')
   console.log(`  sudo loginctl enable-linger ${process.env.USER ?? '<ユーザー名>'}`)
-  console.log('ログを見る: journalctl --user -u nagaya-relay -f')
+  console.log('ログを見る: journalctl --user -u nagaya-service -f')
 }
 
 function help(): void {
-  console.log(`nagaya-relay ${VERSION}（nagaya の中継機のコマンド版）
+  console.log(`nagaya-service ${VERSION}（nagaya の画面のない中継機）
 
-使い方: nagaya-relay <コマンド>
+使い方: nagaya-service <コマンド>
   login            ログインし、通信の暗号化の合言葉を決める
                    （--site URL --user 名前 --pc-name 名前。パスワードと合言葉は
                     環境変数 NAGAYA_PASSWORD・NAGAYA_PASSPHRASE でも渡せる）
@@ -253,7 +254,9 @@ function help(): void {
   logout           ログアウトする
   install-service  systemd（ユーザー）のユニットを置く
 
-設定の場所: ${dataDir()}（環境変数 NAGAYA_RELAY_DIR で変えられる）`)
+動いている中継機の操作（セッションの作成・削除、状態の待ち合わせ、入力など）は ${CLI_NAME} を使う。
+
+設定の場所: ${dataDir()}（環境変数 NAGAYA_SERVICE_DIR で変えられる）`)
 }
 
 async function main(): Promise<void> {

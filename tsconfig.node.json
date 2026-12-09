@@ -11,5 +11,5 @@
     "noEmit": true,
     "paths": { "@shared/*": ["./src/shared/*"] }
   },
-  "include": ["electron.vite.config.ts", "vite.web.config.mts", "vite.relay.config.mts", "src/cli/**/*", "vitest.config.ts", "src/main/**/*", "src/preload/**/*", "src/shared/**/*", "test/**/*"]
+  "include": ["electron.vite.config.ts", "vite.web.config.mts", "vite.sea.config.mts", "src/cli/**/*", "vitest.config.ts", "src/main/**/*", "src/preload/**/*", "src/shared/**/*", "test/**/*"]
 }

@@ -11,6 +11,7 @@ import type {
   NewTabInput,
   PaneNode,
   SessionConfig,
+  SessionExtras,
   SessionGroup,
   SessionMeta,
   Settings,
@@ -35,6 +36,7 @@ const cloneSession = (s: SessionConfig): SessionConfig => ({
   ...s,
   tabs: s.tabs.map((t) => ({ ...t })),
   splits: structuredClone(s.splits),
+  ...(s.labels ? { labels: { ...s.labels } } : {}),
 })
 
 /** セッション一覧・グループ・設定を JSON ファイルに保存する */
@@ -344,7 +346,20 @@ export function normalizeSession(
     s.splits,
     tabs.map((t) => t.id),
   )
-  return { id, name: str(s.name) || '無題', groupId, tabs, splits }
+  return { id, name: str(s.name) || '無題', groupId, tabs, splits, ...normalizeExtras(s) }
+}
+
+/** 印と、自動で消す条件（ないものは持たない。以前の版の保存ファイルと同じ形のままにする） */
+export function normalizeExtras(s: SessionExtras): SessionExtras {
+  const out: SessionExtras = {}
+  if (s.labels && typeof s.labels === 'object' && !Array.isArray(s.labels)) {
+    const labels: Record<string, string> = {}
+    for (const [k, v] of Object.entries(s.labels)) if (k && typeof v === 'string') labels[k] = v
+    if (Object.keys(labels).length > 0) out.labels = labels
+  }
+  if (s.removeOnExit === true) out.removeOnExit = true
+  if (typeof s.expiresAt === 'number' && Number.isFinite(s.expiresAt)) out.expiresAt = s.expiresAt
+  return out
 }
 
 /** 保存ファイルを読む。版 1（ホストでまとめていたころ）は、ホストごとのグループに移す */
