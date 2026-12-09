@@ -133,6 +133,30 @@ describe('HostTerminals（PC の端末）', () => {
     expect(h.output).toEqual([['a', 'after']])
   })
 
+  it('画面の書き出しに、マウスの報告形式（SGR）も入れる', async () => {
+    const h = setup()
+    h.t.sync([tab('a')])
+    await flush()
+    const snap = async (): Promise<string> => {
+      let data = ''
+      h.t.snapshot('a', (s) => (data = s.data))
+      await flush()
+      return data
+    }
+    // Claude Code と同じく、マウスを追うモードと SGR の形式を一度に入れる
+    h.t.ptyData('a', '\x1b[?1003;1006h')
+    await flush()
+    expect(await snap()).toMatch(/\x1b\[\?1003h\x1b\[\?1006h$/)
+    // 形式を戻したら入れない
+    h.t.ptyData('a', '\x1b[?1006l\x1b[?1003l')
+    await flush()
+    expect(await snap()).not.toContain('\x1b[?1006h')
+    // 端末を初期化したら入れない
+    h.t.ptyData('a', '\x1b[?1006h\x1bc')
+    await flush()
+    expect(await snap()).not.toContain('\x1b[?1006h')
+  })
+
   it('大きさを変えると PTY にも伝える。OSC 52 はクリップボードの知らせにする', async () => {
     const h = setup()
     h.t.sync([tab('a')])
