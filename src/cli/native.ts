@@ -1,7 +1,7 @@
 /**
  * コマンド版を 1 つの実行ファイル（Node の SEA）にしたときの、埋め込んだファイルの取り出し。
  * node-pty のビルド済みの部品（pty.node）と判定ルールは、実行ファイルの中に入れてある。
- * 初めて使うときに ~/.cache/nagaya-relay/<版と中身の指紋>/ に書き出して、そこから読む。
+ * 初めて使うときに ~/.cache/nagaya-service/<版と中身の指紋>/ に書き出して、そこから読む。
  * 実行ファイルにしていないとき（node で .cjs を動かすとき）は、node_modules の node-pty とリポジトリの rules を使う
  */
 import { createHash } from 'node:crypto'
@@ -27,7 +27,7 @@ function sea(): SeaModule | null {
 }
 
 function cacheRoot(): string {
-  return join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'nagaya-relay')
+  return join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'nagaya-service')
 }
 
 /** 埋め込んだファイルを書き出して、その場所を返す（中身が同じなら書き出し直さない） */

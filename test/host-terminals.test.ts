@@ -96,7 +96,7 @@ describe('HostTerminals（PC の端末）', () => {
     h.t.input('a', 'ls\r')
     expect(h.pty.write).toHaveBeenCalledWith('a', 'ls\r')
     h.t.ptyExit('a', 0)
-    expect(h.conns.at(-1)).toEqual(['a', { status: 'exited' }])
+    expect(h.conns.at(-1)).toEqual(['a', { status: 'exited', exitCode: 0 }])
     h.t.input('a', 'x')
     expect(h.pty.start).toHaveBeenCalledTimes(1)
     h.t.input('a', '\r')
@@ -151,5 +151,15 @@ describe('HostTerminals（PC の端末）', () => {
     h.t.ptyData('a', '\x1b[6n') // カーソルの位置を聞く
     await flush()
     expect(h.pty.write).toHaveBeenCalledWith('a', expect.stringMatching(/^\x1b\[\d+;\d+R$/))
+  })
+
+  it('画面の文字: 下の空の行は返さず、lines は文字のある最後の行から数える', async () => {
+    const h = setup()
+    h.t.sync([tab('a')])
+    await flush()
+    h.t.ptyData('a', 'one\r\ntwo\r\nthree\r\n')
+    expect(await h.t.text('a')).toEqual(['one', 'two', 'three'])
+    expect(await h.t.text('a', 2)).toEqual(['two', 'three'])
+    expect(await h.t.text('x')).toBeNull()
   })
 })

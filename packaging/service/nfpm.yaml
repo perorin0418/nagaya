@@ -1,0 +1,44 @@
+# nagaya-service（画面のない中継機）と nagaya-cli（操作のコマンド）の rpm・deb（scripts/build-service-packages.mjs が作る）
+name: nagaya-service
+arch: amd64
+platform: linux
+version: ${NAGAYA_VERSION}
+release: 1
+maintainer: perorin0418
+description: |
+  nagaya の画面のない中継機。Linux で、ブラウザから Claude Code のセッションを見て操作できるようにする。
+  中継機の実行ファイル（nagaya-service）・操作のコマンド（nagaya-cli）・systemd のユニット。
+homepage: https://github.com/perorin0418/nagaya
+license: MIT
+section: utils
+contents:
+  - src: ${NAGAYA_EXE}
+    dst: /usr/bin/nagaya-service
+    file_info:
+      mode: 0755
+  - src: ${NAGAYA_CLI}
+    dst: /usr/bin/nagaya-cli
+    file_info:
+      mode: 0755
+  - src: packaging/service/nagaya-service@.service
+    dst: /usr/lib/systemd/system/nagaya-service@.service
+    file_info:
+      mode: 0644
+  - src: packaging/service/nagaya-service.service
+    dst: /usr/lib/systemd/user/nagaya-service.service
+    file_info:
+      mode: 0644
+  - src: docs/service.md
+    dst: /usr/share/doc/nagaya-service/README.md
+    file_info:
+      mode: 0644
+  - src: LICENSE
+    dst: /usr/share/doc/nagaya-service/LICENSE
+    file_info:
+      mode: 0644
+scripts:
+  postinstall: packaging/service/postinstall.sh
+  preremove: packaging/service/preremove.sh
+rpm:
+  group: Applications/System
+  summary: nagaya-service (browser access to Claude Code sessions)

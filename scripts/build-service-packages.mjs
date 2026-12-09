@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// 中継機のコマンド版の rpm と deb を作る（先に npm run build:relay で実行ファイルを作っておく）。
-//   出力: dist-relay/nagaya-relay-<版>-1.x86_64.rpm、dist-relay/nagaya-relay_<版>-1_amd64.deb
+// nagaya-service の rpm と deb を作る（nagaya-cli も入れる。先に npm run build:service と npm run build:cli で実行ファイルを作っておく）。
+//   出力: dist-service/nagaya-service-<版>-1.x86_64.rpm、dist-service/nagaya-service_<版>-1_amd64.deb
 // 作る道具は nfpm（Go 製）。なければ go install で ~/.cache/nagaya-build/ に入れる（Go が要る）
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
@@ -12,10 +12,16 @@ const NFPM = 'github.com/goreleaser/nfpm/v2/cmd/nfpm@latest'
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const cache = join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'nagaya-build')
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
-const exe = join(root, 'dist-relay', `nagaya-relay-${pkg.version}-linux-x64`)
-if (!existsSync(exe)) {
-  console.error(`先に npm run build:relay で ${exe} を作ってください`)
-  process.exit(1)
+const exe = join(root, 'dist-service', `nagaya-service-${pkg.version}-linux-x64`)
+const cli = join(root, 'dist-cli', `nagaya-cli-${pkg.version}-linux-x64`)
+for (const [f, cmd] of [
+  [exe, 'build:service'],
+  [cli, 'build:cli'],
+]) {
+  if (!existsSync(f)) {
+    console.error(`先に npm run ${cmd} で ${f} を作ってください`)
+    process.exit(1)
+  }
 }
 
 const gobin = join(cache, 'gobin')
@@ -26,13 +32,14 @@ if (!existsSync(nfpm)) {
 }
 
 // 版と実行ファイルの場所を埋めた設定を作る（nfpm はファイルの場所の中の環境変数を展開しないため）
-const config = join(root, 'dist-relay', 'nfpm.yaml')
+const config = join(root, 'dist-service', 'nfpm.yaml')
 writeFileSync(
   config,
-  readFileSync(join(root, 'packaging', 'relay', 'nfpm.yaml'), 'utf8')
+  readFileSync(join(root, 'packaging', 'service', 'nfpm.yaml'), 'utf8')
     .replaceAll('${NAGAYA_VERSION}', pkg.version)
-    .replaceAll('${NAGAYA_EXE}', exe),
+    .replaceAll('${NAGAYA_EXE}', exe)
+    .replaceAll('${NAGAYA_CLI}', cli),
 )
 for (const packager of ['rpm', 'deb']) {
-  execFileSync(nfpm, ['package', '--config', config, '--packager', packager, '--target', 'dist-relay/'], { cwd: root, stdio: 'inherit' })
+  execFileSync(nfpm, ['package', '--config', config, '--packager', packager, '--target', 'dist-service/'], { cwd: root, stdio: 'inherit' })
 }

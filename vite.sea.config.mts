@@ -1,0 +1,45 @@
+/**
+ * 1 つの実行ファイルにするもの（nagaya-service・nagaya-cli）のビルド。依存もすべて 1 つの CommonJS のファイルに束ねる。
+ *   --mode service（既定）: src/cli/service.ts → dist-service/nagaya-service.cjs
+ *   --mode cli:             src/cli/cli.ts     → dist-cli/nagaya-cli.cjs（node-pty を入れない）
+ * scripts/build-sea.mjs が、これを Node の実行ファイルに埋め込んで 1 つの実行ファイルにする。
+ * nagaya-service では、node-pty のビルド済みの部品の読み込み（lib/utils.js）だけを、実行ファイルの中から取り出すもの
+ * （src/cli/native.ts）に差し替える。
+ * CommonJS にするのは、Node の単一実行ファイルの入り口が CommonJS で、xterm の部品も CommonJS のため
+ */
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { defineConfig, type Plugin } from 'vite'
+
+const pkg = JSON.parse(readFileSync(resolve(import.meta.dirname, 'package.json'), 'utf8')) as { version: string }
+
+/** node-pty の lib/utils.js を src/cli/native.ts に差し替える */
+const ptyNative: Plugin = {
+  name: 'nagaya-pty-native',
+  enforce: 'pre',
+  resolveId(source, importer) {
+    if (source === './utils' && importer && /node-pty[\\/]lib[\\/]/.test(importer)) return resolve(import.meta.dirname, 'src/cli/native.ts')
+    return null
+  },
+}
+
+export default defineConfig(({ mode }) => {
+  const cli = mode === 'cli'
+  const name = cli ? 'nagaya-cli' : 'nagaya-service'
+  return {
+    resolve: { alias: { '@shared': resolve(import.meta.dirname, 'src/shared') } },
+    define: { __NAGAYA_VERSION__: JSON.stringify(pkg.version) },
+    plugins: cli ? [] : [ptyNative],
+    ssr: { noExternal: true },
+    build: {
+      ssr: resolve(import.meta.dirname, cli ? 'src/cli/cli.ts' : 'src/cli/service.ts'),
+      outDir: resolve(import.meta.dirname, cli ? 'dist-cli' : 'dist-service'),
+      emptyOutDir: true,
+      target: 'node22',
+      rollupOptions: {
+        external: [/^node:/],
+        output: { format: 'cjs', entryFileNames: `${name}.cjs` },
+      },
+    },
+  }
+})

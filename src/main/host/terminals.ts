@@ -38,6 +38,8 @@ export interface ConnInfo {
   attempt?: number
   /** 再接続するまでの秒数（reconnecting のとき） */
   delaySec?: number
+  /** 終わったときの終了コード（exited で、プロセスが終わったとき） */
+  exitCode?: number
 }
 
 /** PTY の操作（main の PtyManager） */
@@ -246,7 +248,7 @@ export class HostTerminals {
       return
     }
     this.write(e, `\r\n\x1b[2m[プロセスが終了しました（終了コード ${exitCode}）。Enter で起動し直します]\x1b[0m\r\n`)
-    this.setConn(e, { status: 'exited' })
+    this.setConn(e, { status: 'exited', exitCode })
   }
 
   // ---- 入力 ----
@@ -466,6 +468,29 @@ export class HostTerminals {
       const pending = (e.pendingOut ?? []).slice(e.snapshotMark)
       e.pendingOut = null
       for (const d of pending) this.deps.onOutput(e.id, d)
+    })
+  }
+
+  /**
+   * 画面の文字（色などのない、行ごとの文字列。行末の空白は除く）。今までに書いたものが反映されてから返す。
+   * lines を渡すと、文字のある最後の行から数えて lines 行（さかのぼれる分を含む）。渡さなければ今の画面の行だけ。
+   * どちらも、下の空の行は返さない
+   */
+  text(id: string, lines?: number): Promise<string[] | null> {
+    const e = this.entries.get(id)
+    if (!e) return Promise.resolve(null)
+    return new Promise((resolve) => {
+      e.term.write('', () => {
+        const buf = e.term.buffer.active
+        const line = (y: number): string => buf.getLine(y)?.translateToString(true) ?? ''
+        let end = buf.baseY + e.term.rows
+        const top = lines === undefined ? buf.baseY : 0
+        while (end > top && line(end - 1).trim() === '') end--
+        const start = lines === undefined ? buf.baseY : Math.max(0, end - Math.max(1, Math.floor(lines)))
+        const out: string[] = []
+        for (let y = start; y < end; y++) out.push(line(y))
+        resolve(out)
+      })
     })
   }
 

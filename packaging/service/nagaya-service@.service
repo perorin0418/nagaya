@@ -1,0 +1,19 @@
+# nagaya-service（画面のない中継機）を、指定したユーザーの権限で、OS の起動と同時に動かす。
+#   有効にする: sudo systemctl enable --now nagaya-service@<ユーザー名>
+#   先にそのユーザーで nagaya-service login を済ませておく（済んでいなければ、終了コード 2 で止まり、繰り返さない）
+[Unit]
+Description=nagaya-service for %i (ブラウザから Claude Code のセッションを見る・操作する中継機)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=%i
+WorkingDirectory=~
+ExecStart=/usr/bin/nagaya-service run
+Restart=on-failure
+RestartSec=5
+RestartPreventExitStatus=2
+
+[Install]
+WantedBy=multi-user.target

@@ -38,10 +38,10 @@ export interface ReleaseAsset {
 
 const DOWNLOAD_PREFIX = 'https://github.com/perorin0418/nagaya/releases/download/'
 
-/** リリースの添付から、その版の Windows 用の zip（nagaya-<版>-win-x64.zip）を探す */
+/** リリースの添付から、その版の Windows 用の zip（nagaya-tray-<版>-win-x64.zip）を探す */
 export function findWinZip(assets: unknown, version: string): ReleaseAsset | null {
   if (!Array.isArray(assets)) return null
-  const name = `nagaya-${version}-win-x64.zip`
+  const name = `nagaya-tray-${version}-win-x64.zip`
   for (const a of assets) {
     if (!a || typeof a !== 'object') continue
     const r = a as Record<string, unknown>

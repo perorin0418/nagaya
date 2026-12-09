@@ -2,7 +2,7 @@
 // Linux 用の node-pty のビルド済みの部品（pty.node）を、古い glibc（2.28）向けに作る。
 // ビルドした Linux より古い Linux（RHEL 8・Ubuntu 20.04 以降）でも動くように、Zig（pip の ziglang）で glibc の版を指定して作る。
 //   出力: build/native/linux-x64/pty.node
-//   --install を付けると、node_modules/node-pty/build/Release/ にも置く（AppImage を作るとき）
+//   --install を付けると、node_modules/node-pty/build/Release/ にも置く（node で nagaya-service.cjs を直接動かすとき）
 // 要るもの: python3（pip が使えること）、make。Zig は ~/.cache/nagaya-build/ に入れる
 import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync, chmodSync } from 'node:fs'
