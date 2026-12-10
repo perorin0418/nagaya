@@ -114,15 +114,42 @@ class TerminalManager {
     onThemeChange(() => {
       for (const e of this.entries.values()) e.term.options.theme = termTheme()
     })
-    // Web フォントを読み終えたら、文字の大きさを測り直す（同じ値を入れ直しても測り直さないので、いったん変える）
-    onWebFontLoaded(() => {
-      const css = fontFamilyCss(this.font.family)
-      for (const e of this.entries.values()) {
-        e.term.options.fontFamily = `${css}, monospace`
-        e.term.options.fontFamily = css
-        this.fitEntry(e)
-      }
+    // Web フォントを読み終えたら、文字の幅を測り直す
+    onWebFontLoaded(() => this.remeasureSoon())
+    // Google Fonts のフォントは文字の範囲ごとに分かれていて、初めて使う文字の分は後から読み込まれる
+    // （罫線の「│」は JetBrains Mono の分になく、BIZ UDGothic の分を後から読む）。xterm.js（DOM 描画）は
+    // 文字ごとの幅を一度測ると覚えておき、その幅で字間を詰めるので、読み込む前に測った幅が残ると、
+    // その文字より右がずれる。フォントのファイルを読み終えるたびに測り直す
+    document.fonts?.addEventListener('loadingdone', () => this.remeasureSoon())
+    // 隠れているあいだ（最小化・後ろのタブ）に測った幅が残らないよう、見えるようになったら測り直す
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') this.remeasureSoon()
     })
+  }
+
+  private remeasurePending = false
+
+  /** 文字の幅を測り直す（続けて呼ばれても、次の描画の前に 1 回だけ行う） */
+  private remeasureSoon(): void {
+    if (this.remeasurePending) return
+    this.remeasurePending = true
+    requestAnimationFrame(() => {
+      this.remeasurePending = false
+      this.remeasure()
+    })
+  }
+
+  /**
+   * 文字の大きさと、文字ごとの幅の覚えを測り直して描き直す。
+   * 同じ値を入れ直しても測り直さないので、フォントの指定をいったん変えて戻す
+   */
+  private remeasure(): void {
+    const css = fontFamilyCss(this.font.family)
+    for (const e of this.entries.values()) {
+      e.term.options.fontFamily = `${css}, monospace`
+      e.term.options.fontFamily = css
+      this.fitEntry(e)
+    }
   }
 
   /** PC とのやり取りを使い始める（App を出す前に呼ぶ） */
