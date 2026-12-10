@@ -40,6 +40,8 @@ nagaya-service run              # 動かす（Ctrl+C で終わる）
 nagaya-service install-service  # systemd（ユーザー）で常駐させるユニットを置く（次に打つコマンドも出る）
 nagaya-service status           # 設定を見る
 nagaya-service passphrase       # 合言葉を変える（ブラウザ側はすべて入れ直し）
+nagaya-service local on         # ローカル接続（LAN から AWS を通さずにつなぐ口）を開く設定にする（--port 番号。既定は 47470）
+nagaya-service local off        # ローカル接続を閉じる設定にする
 nagaya-service logout           # ログアウトする
 ```
 
@@ -51,9 +53,24 @@ nagaya-service logout           # ログアウトする
 - 更新は、新しい版のファイルに置き換えて起動し直す（ブラウザの「アップデートして再起動」は、nagaya-service では使えない）
 - 社内プロキシを通す環境では、プロキシの設定を使わないことに気をつける（直接 443 番に出られる必要がある）
 
+### ローカル接続だけで使う（AWS なし）
+
+AWS（サイトとユーザー）を用意しなくても、同じ LAN のブラウザから直接つないで使える。中身は README の「ローカル接続（LAN）」。
+
+```bash
+nagaya-service passphrase       # 通信の暗号化の合言葉を決める（ブラウザでも同じものを 1 回入れる）
+nagaya-service local on         # ポートを変えるなら --port 番号
+nagaya-service run              # 開いた URL と証明書の指紋がログに出る
+```
+
+- ファイアウォールでポート（既定は 47470/tcp）を開ける（例: `sudo firewall-cmd --add-port=47470/tcp --permanent && sudo firewall-cmd --reload`）
+- ログインもしてあれば、AWS 経由とローカル接続の両方を同時に使える
+- 動いている中継機の設定を変えたら、起動し直す
+
 ## 常駐させる（systemd）
 
-先に、動かすユーザーで `nagaya-service login` を済ませておく（済んでいなければ、サービスは終了コード 2 で止まり、繰り返さない）。
+先に、動かすユーザーで `nagaya-service login` を済ませておく（ローカル接続だけで使うなら、`passphrase` と `local on`）。
+済んでいなければ、サービスは終了コード 2 で止まり、繰り返さない。
 
 ### rpm・deb で入れたとき
 

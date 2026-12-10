@@ -61,6 +61,8 @@ function loadFont(): FontSetting {
 export interface RemoteApiOptions {
   multi: MultiPc
   logout(): void
+  /** ローカル接続（ログインがない。ログアウトは暗号化の鍵を消すだけ） */
+  local?: boolean
   /** 合言葉の窓を出す */
   unlock(): void
 }
@@ -174,7 +176,7 @@ export function createRemoteApi(opts: RemoteApiOptions): NagayaApi {
       { separator: true },
       { label: 'ルールを再読み込み', value: { k: 'reload-rules' }, hint: 'Ctrl+Shift+R' },
       { separator: true },
-      { label: 'ログアウト', value: { k: 'logout' } },
+      { label: opts.local ? '暗号化の鍵を消す' : 'ログアウト', value: { k: 'logout' } },
     ])
     if (!v) return
     switch (v.k) {
@@ -195,7 +197,11 @@ export function createRemoteApi(opts: RemoteApiOptions): NagayaApi {
         await Notification.requestPermission()
         break
       case 'logout':
-        if (await confirmDialog('ログアウトしますか？', 'このブラウザに残したログインと、通信の暗号化の鍵を消します（次は合言葉も入れ直しになります）。', 'ログアウト'))
+        if (
+          opts.local
+            ? await confirmDialog('暗号化の鍵を消しますか？', 'このブラウザに覚えた通信の暗号化の鍵を消します（次は合言葉の入れ直しになります）。', '消す')
+            : await confirmDialog('ログアウトしますか？', 'このブラウザに残したログインと、通信の暗号化の鍵を消します（次は合言葉も入れ直しになります）。', 'ログアウト')
+        )
           opts.logout()
         break
     }

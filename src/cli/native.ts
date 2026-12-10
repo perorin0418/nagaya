@@ -1,11 +1,12 @@
 /**
  * コマンド版を 1 つの実行ファイル（Node の SEA）にしたときの、埋め込んだファイルの取り出し。
- * node-pty のビルド済みの部品（pty.node）と判定ルールは、実行ファイルの中に入れてある。
+ * node-pty のビルド済みの部品（pty.node）・判定ルール・ブラウザ用の画面（web.json。ローカル接続で配る）は、実行ファイルの中に入れてある。
  * 初めて使うときに ~/.cache/nagaya-service/<版と中身の指紋>/ に書き出して、そこから読む。
  * 実行ファイルにしていないとき（node で .cjs を動かすとき）は、node_modules の node-pty とリポジトリの rules を使う
  */
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, renameSync, writeFileSync } from 'node:fs'
+import { dirWebFiles, mapWebFiles, type WebFiles } from '../main/local/server'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -77,6 +78,21 @@ export function bundledRulesDir(fallback: string): string {
     if (!existsSync(f)) writeFileSync(f, r.content)
   }
   return dir
+}
+
+/**
+ * ローカル接続で配るブラウザ用の画面。実行ファイルなら埋め込んだ web.json（[{ path, base64 }]）から、
+ * そうでなければ fallback のフォルダー（dist-web）から。どちらもなければ null
+ */
+export function bundledWebFiles(fallback: string): WebFiles | null {
+  const s = sea()
+  if (!s) return existsSync(join(fallback, 'index.html')) ? dirWebFiles(fallback) : null
+  try {
+    const list = JSON.parse(Buffer.from(s.getRawAsset('web.json')).toString('utf8')) as { path: string; base64: string }[]
+    return mapWebFiles(new Map(list.map((f) => [f.path, Buffer.from(f.base64, 'base64')])))
+  } catch {
+    return null
+  }
 }
 
 /** 1 つの実行ファイルとして動いているか */

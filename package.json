@@ -14,14 +14,14 @@
     "test": "vitest run",
     "capture": "node scripts/capture.mjs",
     "build:web": "vite build --config vite.web.config.mts",
-    "build:service": "vite build --config vite.sea.config.mts --mode service && node scripts/build-sea.mjs service",
+    "build:service": "npm run build:web && vite build --config vite.sea.config.mts --mode service && node scripts/build-sea.mjs service",
     "build:cli": "vite build --config vite.sea.config.mts --mode cli && node scripts/build-sea.mjs cli",
     "build:pty-linux": "node scripts/build-pty-linux.mjs --install",
     "build:service-packages": "node scripts/build-service-packages.mjs",
     "dev:web": "vite --config vite.web.config.mts",
-    "dist:win": "electron-vite build && electron-builder --win --x64",
-    "dist:mac": "electron-vite build && electron-builder --mac",
-    "dist:win:zip": "electron-vite build && electron-builder --win zip --x64"
+    "dist:win": "electron-vite build && npm run build:web && electron-builder --win --x64",
+    "dist:mac": "electron-vite build && npm run build:web && electron-builder --mac",
+    "dist:win:zip": "electron-vite build && npm run build:web && electron-builder --win zip --x64"
   },
   "dependencies": {
     "@xterm/addon-serialize": "^0.14.0",
