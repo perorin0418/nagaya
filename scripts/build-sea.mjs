@@ -3,7 +3,8 @@
 // 先に vite build --config vite.sea.config.mts --mode <service|cli> で、束ねたプログラムを作っておく。
 //
 //   node scripts/build-sea.mjs service
-//     Node の公式の Linux 用（LTS）に、束ねたプログラム・node-pty のビルド済みの部品（glibc 2.28 向け）・判定ルールを埋め込む。
+//     Node の公式の Linux 用（LTS）に、束ねたプログラム・node-pty のビルド済みの部品（glibc 2.28 向け）・判定ルール・
+//     ブラウザ用の画面（dist-web。ローカル接続で配る。先に npm run build:web で作っておく）を埋め込む。
 //     出力: dist-service/nagaya-service-<版>-linux-x64
 //   node scripts/build-sea.mjs cli
 //     Node の公式の Linux 用と Windows 用に、束ねたプログラムだけを埋め込む（node-pty も判定ルールも要らない）。
@@ -111,8 +112,20 @@ if (target === 'service') {
     .filter((f) => f.endsWith('.json'))
     .map((f) => ({ name: f, content: readFileSync(join(root, 'rules', f), 'utf8') }))
   writeFileSync(join(out, 'rules.json'), JSON.stringify(rules))
+  // ブラウザ用の画面（パスは / で始める）
+  const webDir = join(root, 'dist-web')
+  if (!existsSync(join(webDir, 'index.html'))) throw new Error('dist-web がありません。先に npm run build:web を実行してください')
+  const web = []
+  const walk = (dir, prefix) => {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      if (e.isDirectory()) walk(join(dir, e.name), `${prefix}/${e.name}`)
+      else if (e.isFile() && !e.name.endsWith('.map')) web.push({ path: `${prefix}/${e.name}`, base64: readFileSync(join(dir, e.name)).toString('base64') })
+    }
+  }
+  walk(webDir, '')
+  writeFileSync(join(out, 'web.json'), JSON.stringify(web))
   const exe = join(out, `${name}-${pkg.version}-linux-x64`)
-  inject(node, node, exe, { 'pty.node': pty, 'rules.json': join(out, 'rules.json') })
+  inject(node, node, exe, { 'pty.node': pty, 'rules.json': join(out, 'rules.json'), 'web.json': join(out, 'web.json') })
   console.log(`作りました: dist-service/${exe.split('/').pop()}（Node ${version}・glibc 2.28 以上の Linux x64）`)
 } else {
   const linux = join(out, `${name}-${pkg.version}-linux-x64`)

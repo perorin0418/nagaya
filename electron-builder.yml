@@ -18,6 +18,9 @@ extraResources:
   - from: rules
     to: rules
     filter: ['*.json']
+  # ローカル接続（LAN）で配るブラウザ用の画面（npm run build:web で作る）
+  - from: dist-web
+    to: web
 # node-pty はネイティブモジュールなので asar の外に出す
 asarUnpack:
   - node_modules/node-pty/**

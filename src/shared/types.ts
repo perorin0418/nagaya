@@ -209,6 +209,26 @@ export interface RemoteStatus {
   watching: number
   /** 暗号化の合言葉を決めてあるか */
   hasPassphrase: boolean
+  /** ローカル接続（LAN から AWS を通さずにつなぐ口） */
+  local: LocalStatus
+}
+
+/** ローカル接続の状態 */
+export interface LocalStatus {
+  /** 開く設定になっているか */
+  enabled: boolean
+  /** 待ち受けるポート */
+  port: number
+  /** 開いているか */
+  running: boolean
+  /** ブラウザで開く URL（開いているときだけ） */
+  urls: string[]
+  /** 証明書の指紋（SHA-256。ブラウザの警告の画面で見比べる） */
+  fingerprint: string
+  /** つながっているブラウザの数 */
+  clients: number
+  /** 開けなかった理由など */
+  detail: string
 }
 
 /** リモートのログインに使うもの（renderer → main） */

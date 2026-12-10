@@ -1,8 +1,9 @@
 /**
  * PC の nagaya（中継機）。画面は持たず、タスクトレイに常駐する。
- * セッションの端末（PTY）を動かし、状態を判定して、ブラウザとのあいだを AppSync Events で中継する。
+ * セッションの端末（PTY）を動かし、状態を判定して、ブラウザとのあいだを AppSync Events（とローカル接続）で中継する。
  * 画面と操作はすべてブラウザ（リモート）で行う。トレイからは、リモート接続の設定・終了などだけを行う
  */
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import {
   app,
@@ -21,6 +22,7 @@ import {
 import type { RemoteLoginInput } from '@shared/types'
 import icon from '../../resources/icon.png?asset'
 import { createCore } from './core'
+import { dirWebFiles } from './local/server'
 import { TRAY_NAME, trayDataDir } from './paths'
 import { downloadUpdate, launchUpdater, selfUpdateUnsupported, takeUpdateResult } from './selfUpdate'
 import { UpdateChecker } from './update'
@@ -71,6 +73,11 @@ function main(): void {
     },
     onTabsChanged: () => updateTray(),
     log: (m) => console.log(m),
+    // ローカル接続で配るブラウザ用の画面（配布物では resources/web、開発中は npm run build:web で作る dist-web）
+    webFiles: () => {
+      const dir = app.isPackaged ? join(process.resourcesPath, 'web') : join(app.getAppPath(), 'dist-web')
+      return existsSync(join(dir, 'index.html')) ? dirWebFiles(dir) : null
+    },
     updateStatus: () => updateStatus(),
     // ブラウザから頼まれた更新。ダウンロードには時間がかかるので、始めたことだけをすぐ返す
     updateAndRestart: async () => {
@@ -233,6 +240,13 @@ function main(): void {
 
   // ---- トレイ ----
 
+  function localLine(): string {
+    const l = remote.status().local
+    if (!l.enabled) return 'ローカル接続: 閉じています'
+    if (!l.running) return `ローカル接続: 開けません${l.detail ? `（${l.detail}）` : ''}`
+    return `ローカル接続: ポート ${l.port}（つながっているブラウザ ${l.clients}）`
+  }
+
   function statusLine(): string {
     const s = remote.status()
     if (!s.loggedIn) return 'リモート: ログインしていません'
@@ -247,11 +261,12 @@ function main(): void {
     const s = remote.status()
     const tabs = core.allTabs()
     const blocked = core.blockedCount()
-    tray.setToolTip(`nagaya${blocked > 0 ? `（確認待ち ${blocked}）` : ''}\n${statusLine()}`)
+    tray.setToolTip(`nagaya${blocked > 0 ? `（確認待ち ${blocked}）` : ''}\n${statusLine()}\n${localLine()}`)
     const latest = updates.latest
     const template: MenuItemConstructorOptions[] = [
       { label: `nagaya ${app.getVersion()}`, enabled: false },
       { label: statusLine(), enabled: false },
+      { label: localLine(), enabled: false },
       { label: `タブ ${tabs.length} 枚（動いている ${terminals.runningCount}・確認待ち ${blocked}）`, enabled: false },
       { type: 'separator' },
       { label: 'ブラウザで開く', enabled: s.siteUrl !== '', click: () => void shell.openExternal(s.siteUrl) },
@@ -263,6 +278,18 @@ function main(): void {
         checked: s.enabled && s.loggedIn,
         click: (item) => remote.setEnabled(item.checked),
       },
+      {
+        label: 'ローカル接続（LAN）を開く',
+        type: 'checkbox',
+        enabled: s.hasPassphrase,
+        checked: s.local.enabled,
+        click: (item) => {
+          remote.setLocal({ enabled: item.checked }).catch((e: Error) => {
+            void dialog.showMessageBox({ type: 'warning', message: 'ローカル接続を開けません', detail: e.message })
+          })
+        },
+      },
+      ...(s.local.running ? [{ label: 'ローカル接続をこの PC のブラウザで開く', click: () => void shell.openExternal(s.local.urls.at(-1)!) }] : []),
       { type: 'separator' },
       ...(latest
         ? [
@@ -304,7 +331,7 @@ function main(): void {
     }
     settingsWin = new BrowserWindow({
       width: 520,
-      height: 600,
+      height: 720,
       resizable: true,
       title: 'nagaya - リモート接続の設定',
       icon,
@@ -353,6 +380,18 @@ function main(): void {
       return { status: remote.status(), error: (err as Error).message }
     }
   })
+  ipcMain.handle('remote:local', async (e, opts: { enabled: boolean; port?: number }) => {
+    if (!fromSettings(e)) return null
+    try {
+      return { status: await remote.setLocal({ enabled: opts?.enabled === true, ...(opts?.port !== undefined ? { port: Number(opts.port) } : {}) }) }
+    } catch (err) {
+      return { status: remote.status(), error: (err as Error).message }
+    }
+  })
+  ipcMain.on('remote:open-local', (e, url: string) => {
+    // 今開いているローカル接続の URL だけを開く
+    if (fromSettings(e) && remote.status().local.urls.includes(String(url))) void shell.openExternal(String(url))
+  })
   ipcMain.on('remote:open-site', (e) => {
     const url = remote.status().siteUrl
     if (fromSettings(e) && /^https:\/\//i.test(url)) void shell.openExternal(url)
@@ -369,8 +408,9 @@ function main(): void {
     createTray()
     updates.start()
     reportUpdateResult()
-    // まだログインしていなければ、設定の窓を出す
-    if (!remote.status().loggedIn) openSettings()
+    // まだログインしておらず、ローカル接続も開かない設定なら、設定の窓を出す
+    const st = remote.status()
+    if (!st.loggedIn && !st.local.enabled) openSettings()
   })
 
   app.on('before-quit', () => {

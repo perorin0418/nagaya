@@ -112,3 +112,24 @@ button.danger {
   margin-right: auto;
   color: var(--red-fg);
 }
+h2 {
+  font-size: 15px;
+  margin: 12px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+input.port {
+  width: 8em;
+}
+ul.urls {
+  margin: 0;
+  padding-left: 1.2em;
+}
+ul.urls a {
+  color: var(--blue);
+}
+.fingerprint {
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  color: var(--text2);
+}

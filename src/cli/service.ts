@@ -7,6 +7,7 @@
  *   nagaya-service login            ログインし、通信の暗号化の合言葉を決める
  *   nagaya-service run              動かす（systemd などから。Ctrl+C か SIGTERM で終わる）
  *   nagaya-service passphrase       合言葉を変える
+ *   nagaya-service local on|off     ローカル接続（LAN から AWS を通さずにつなぐ口）を開く・閉じる
  *   nagaya-service status           ログイン・接続の設定を出す
  *   nagaya-service logout           ログアウトする
  *   nagaya-service install-service  systemd（ユーザー）のユニットを置く
@@ -17,7 +18,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createCore } from '../main/core'
 import { CLI_NAME, SERVICE_NAME, serviceDataDir } from '../main/paths'
-import { bundledRulesDir, isSingleExecutable } from './native'
+import { bundledRulesDir, bundledWebFiles, isSingleExecutable } from './native'
 import type { FetchLike } from '@shared/remote/cognito'
 
 const VERSION = typeof __NAGAYA_VERSION__ === 'string' ? __NAGAYA_VERSION__ : '0.0.0'
@@ -49,6 +50,7 @@ function makeCore(onStatus?: () => void, control = false) {
     bundledRules: bundledRulesDir(existsSync(join(here, 'rules')) ? join(here, 'rules') : join(here, '..', 'rules')),
     version: VERSION,
     fetch: fetchFn,
+    webFiles: () => bundledWebFiles(existsSync(join(here, 'dist-web')) ? join(here, 'dist-web') : join(here, '..', 'dist-web')),
     // nagaya-service には OS の鍵の仕組みがないので、ファイル（中の人だけが読める 600）にそのまま置く
     secrets: { available: () => false, encrypt: (v) => v, decrypt: (v) => v },
     updateStatus: async () => ({
@@ -160,6 +162,17 @@ async function passphrase(): Promise<void> {
   console.log('合言葉を変えました。ブラウザでは、新しい合言葉を入れ直してください。動いているなら、起動し直してください。')
 }
 
+async function local(args: string[]): Promise<void> {
+  const core = makeCore()
+  const [mode] = args
+  const port = flag(args, 'port')
+  if (mode !== 'on' && mode !== 'off') throw new Error('使い方: nagaya-service local on [--port 番号] | off')
+  core.remote.configureLocal({ enabled: mode === 'on', ...(port !== undefined ? { port: Number(port) } : {}) })
+  const l = core.remote.status().local
+  console.log(mode === 'on' ? `ローカル接続を開く設定にしました（ポート ${l.port}）。` : 'ローカル接続を閉じる設定にしました。')
+  console.log('動いているなら、起動し直してください。')
+}
+
 function status(): void {
   const s = makeCore().remote.status()
   console.log(`設定の場所:     ${dataDir()}`)
@@ -169,6 +182,7 @@ function status(): void {
   console.log(`ログイン:       ${s.loggedIn ? '済み' : 'まだ'}`)
   console.log(`暗号化の合言葉: ${s.hasPassphrase ? '決めてある' : 'まだ'}`)
   console.log(`つなぐ設定:     ${s.enabled ? 'オン' : 'オフ'}`)
+  console.log(`ローカル接続:   ${s.local.enabled ? `開く（ポート ${s.local.port}）` : '閉じる'}`)
 }
 
 function logout(): void {
@@ -181,18 +195,31 @@ function run(): void {
   /** 接続の状態が変わるたびに 1 行出す（systemd のログ用） */
   const report = (): void => {
     const s = core.remote.status()
-    const line = `接続: ${s.connection}${s.detail ? `（${s.detail}）` : ''}・見られているタブ ${s.watching}`
+    const l = s.local
+    const localPart = l.enabled ? `・ローカル接続: ${l.running ? `ポート ${l.port}・ブラウザ ${l.clients}` : l.detail || '開いています…'}` : ''
+    const line = `接続: ${s.loggedIn ? s.connection : 'ログインなし'}${s.detail ? `（${s.detail}）` : ''}${localPart}・見られているタブ ${s.watching}`
     if (line !== last) log((last = line))
   }
   const core = makeCore(report, true)
   const st = core.remote.status()
-  if (!st.loggedIn || !st.hasPassphrase) {
+  if (!st.hasPassphrase || (!st.loggedIn && !st.local.enabled)) {
     console.error('先に nagaya-service login で、ログインと合言葉の設定をしてください。')
+    console.error('AWS を使わずローカル接続だけで使うなら、nagaya-service passphrase で合言葉を決め、nagaya-service local on で開く設定にしてください。')
     process.exit(2)
   }
-  if (!st.enabled) core.remote.setEnabled(true)
+  if (st.loggedIn && !st.enabled) core.remote.setEnabled(true)
   log(`nagaya-service ${VERSION} を起動しました（設定: ${dataDir()}）`)
   core.start()
+  if (st.local.enabled) {
+    // 開けたら、ブラウザで開く URL を出す
+    const waitLocal = setInterval(() => {
+      const l = core.remote.status().local
+      if (!l.running && !l.detail) return
+      clearInterval(waitLocal)
+      if (l.running) log(`ローカル接続を開きました: ${l.urls.join(' ')}（証明書の指紋 ${l.fingerprint}）`)
+      else log(`ローカル接続を開けません: ${l.detail}`)
+    }, 200)
+  }
   let stopping = false
   const stop = (sig: string): void => {
     if (stopping) return
@@ -250,6 +277,8 @@ function help(): void {
                     環境変数 NAGAYA_PASSWORD・NAGAYA_PASSPHRASE でも渡せる）
   run              動かす（Ctrl+C か SIGTERM で終わる）
   passphrase       合言葉を変える
+  local on|off     ローカル接続（LAN から AWS を通さずにつなぐ口）を開く・閉じる
+                   （--port 番号。既定は 47470。ログインしていなくても、合言葉があれば使える）
   status           設定を出す
   logout           ログアウトする
   install-service  systemd（ユーザー）のユニットを置く
@@ -270,6 +299,9 @@ async function main(): Promise<void> {
       return
     case 'passphrase':
       await passphrase()
+      break
+    case 'local':
+      await local(args)
       break
     case 'status':
       status()

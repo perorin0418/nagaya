@@ -208,6 +208,10 @@ export interface SettingsApi {
   setPassphrase(passphrase: string): Promise<{ status: RemoteStatus; error?: string }>
   /** サイトをブラウザで開く */
   openSite(): void
+  /** ローカル接続を開く・閉じる、ポートを変える（失敗したら error に理由） */
+  setLocal(opts: { enabled: boolean; port?: number }): Promise<{ status: RemoteStatus; error?: string }>
+  /** ローカル接続の URL をブラウザで開く */
+  openLocal(url: string): void
   onRemoteStatus(cb: (s: RemoteStatus) => void): () => void
 }
 

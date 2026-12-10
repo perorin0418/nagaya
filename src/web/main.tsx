@@ -1,6 +1,8 @@
 /**
  * nagaya のブラウザ版の入り口。
  * ログイン → つながっているすべての PC（中継機）とのやり取りを始める → PC 版と同じ画面（renderer の App）を出す。
+ * PC の nagaya が LAN に配った画面（ローカル接続。config.json が { local: true }）なら、ログインせずに、
+ * その PC の /ws に WebSocket で直接つなぐ（AWS を通さない）。
  * サイドバーのいちばん上の階層が PC になる。
  * 幅が狭い画面（スマホ）では、下にキーの列を出す
  */
@@ -8,6 +10,7 @@ import '@xterm/xterm/css/xterm.css'
 import '../renderer/src/styles.css'
 import './web.css'
 import { EventsClient, type ConnectionState, type WebSocketCtor } from '@shared/remote/appsync'
+import { isLocalSiteConfig } from '@shared/remote/local'
 import { parseSiteConfig, type SiteConfig } from '@shared/remote/site'
 import { terminals } from '../renderer/src/terminals'
 import '../renderer/src/termTheme' // テーマを先に当てる
@@ -15,15 +18,19 @@ import { createRemoteApi } from './api'
 import { forgetLogin, resume, showLogin } from './auth'
 import { h } from './dom'
 import { browserKeyStore } from './keystore'
+import { LocalClient, localWsUrl } from './local'
 import { MultiPc } from './multi'
 import { showUnlock } from './unlock'
 
 const root = document.getElementById('root')!
 
-async function loadSite(): Promise<SiteConfig> {
+/** AWS のサイトか、PC の nagaya が配ったローカル接続の画面か */
+async function loadSite(): Promise<SiteConfig | 'local'> {
   const res = await fetch('./config.json', { cache: 'no-store' })
   if (!res.ok) throw new Error(`config.json を読めません（HTTP ${res.status}）`)
-  const site = parseSiteConfig(await res.json())
+  const json = (await res.json()) as unknown
+  if (isLocalSiteConfig(json)) return 'local'
+  const site = parseSiteConfig(json)
   if (!site) throw new Error('config.json の形が違います')
   return site
 }
@@ -36,30 +43,41 @@ function newClientId(): string {
 
 
 async function boot(): Promise<void> {
-  let site: SiteConfig
+  let site: SiteConfig | 'local'
   try {
     site = await loadSite()
   } catch (e) {
     root.replaceChildren(h('div', { class: 'fatal' }, (e as Error).message))
     return
   }
-  const keeper = (await resume(site)) ?? (await showLogin(root, site))
+  // 通信の暗号化（WebCrypto）は、https か localhost でしか使えない
+  if (!window.isSecureContext || !crypto.subtle) {
+    root.replaceChildren(h('div', { class: 'fatal' }, 'https:// で開いてください（暗号化の機能は、https か localhost でしか使えません）'))
+    return
+  }
+  const local = site === 'local'
+  const keeper = site === 'local' ? null : ((await resume(site)) ?? (await showLogin(root, site)))
   const clientId = newClientId()
 
   // ---- 接続 ----
   const banner = h('div', { class: 'conn-banner', hidden: '' })
   document.body.append(banner)
   let multi: MultiPc | null = null
-  const client = new EventsClient({
-    httpHost: site.httpHost,
-    realtimeHost: site.realtimeHost,
-    getToken: () => keeper.getToken(),
-    WebSocket: WebSocket as unknown as WebSocketCtor,
-    onState: (state, detail) => {
-      showBanner(state, detail)
-      if (state === 'connected') multi?.onConnected()
-    },
-  })
+  const onState = (state: ConnectionState, detail?: string): void => {
+    showBanner(state, detail)
+    if (state === 'connected') multi?.onConnected()
+  }
+  const WS = WebSocket as unknown as WebSocketCtor
+  const client =
+    site === 'local' || !keeper
+      ? new LocalClient({ url: localWsUrl(location), WebSocket: WS, onState })
+      : new EventsClient({
+          httpHost: site.httpHost,
+          realtimeHost: site.realtimeHost,
+          getToken: () => keeper.getToken(),
+          WebSocket: WS,
+          onState,
+        })
 
   function showBanner(state: ConnectionState, detail?: string): void {
     banner.hidden = state === 'connected'
@@ -86,11 +104,12 @@ async function boot(): Promise<void> {
   window.nagaya = createRemoteApi({
     multi,
     logout: () => {
-      forgetLogin()
+      if (!local) forgetLogin()
       // 暗号化の鍵も消す（次は合言葉も入れ直し）
       void m.forgetKeys().finally(() => location.reload())
     },
     unlock: () => showUnlock(m),
+    local,
   })
   // ブラウザのタブが隠れている（後ろのタブ・最小化）あいだは、画面と出力を止める
   const syncVisibility = (): void => m.setPaused(document.visibilityState === 'hidden')

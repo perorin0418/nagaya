@@ -1,7 +1,7 @@
 /**
  * 中継機の本体（Electron 版とコマンド版で共通）。
  * セッションの保存・判定ルール・前回の表示・端末（PTY と画面のない xterm）・ブラウザから呼べる機能・
- * AppSync Events との中継をつなぎ合わせる。画面（トレイ・設定の窓・端末への入出力）は、それぞれの入り口が受け持つ。
+ * AppSync Events・ローカル接続（LAN）との中継をつなぎ合わせる。画面（トレイ・設定の窓・端末への入出力）は、それぞれの入り口が受け持つ。
  * Electron に依存しない。
  */
 import { join } from 'node:path'
@@ -13,6 +13,7 @@ import { ControlServer } from './control/server'
 import { HostApi, type UpdateStatus } from './host/api'
 import { HostTerminals } from './host/terminals'
 import { defaultShell, PtyManager } from './pty'
+import type { WebFiles } from './local/server'
 import { RemoteService, type SecretBox } from './remote/service'
 import { RulesLoader } from './rules'
 import { ScreenStore } from './screens'
@@ -40,6 +41,8 @@ export interface CoreOptions {
   control?: boolean
   /** ログ（操作の窓口を開けなかったなど） */
   log?(msg: string): void
+  /** ローカル接続で配るブラウザ用の画面（dist-web）。なければ null */
+  webFiles?(): WebFiles | null
 }
 
 /** 期限（expiresAt）を過ぎたセッションを確かめる間隔 */
@@ -176,6 +179,8 @@ export function createCore(o: CoreOptions) {
     fetch: o.fetch,
     secrets: o.secrets,
     onStatus: (s) => o.onStatus?.(s),
+    webFiles: () => o.webFiles?.() ?? null,
+    log: (m) => (o.log ?? console.warn)(m),
     host: {
       layout: () => store.layout(),
       tabStatus: (id) => ({ tab: id, state: terminals.state(id), ...connOf(id) }),
@@ -268,7 +273,7 @@ export function createCore(o: CoreOptions) {
       control?.stop()
       saveScreens()
       terminals.stop()
-      remote.stop()
+      remote.shutdown()
       rules.close()
       ptys.killAll()
     },

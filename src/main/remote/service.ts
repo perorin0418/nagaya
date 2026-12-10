@@ -1,6 +1,7 @@
 /**
  * リモートの設定・ログイン・接続をまとめる（Electron の main で使う）。
  * 設定は userData/remote.json。更新のトークンは OS の仕組み（Windows は DPAPI）で暗号化して置く。
+ * ローカル接続（LAN から AWS を通さずにつなぐ口。../local/）も受け持つ。ログインしていなくても、合言葉があれば開ける。
  */
 import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
@@ -9,10 +10,13 @@ import { dirname } from 'node:path'
 import { EventsClient, type ConnectionState, type WebSocketCtor } from '@shared/remote/appsync'
 import { login, NewPasswordRequired, TokenKeeper, type FetchLike } from '@shared/remote/cognito'
 import { deriveKey, makeCheck, newSalt, securePubSub, type Envelope } from '@shared/remote/e2e'
+import { isValidPort, LOCAL_DEFAULT_PORT } from '@shared/remote/local'
 import { isPcChannel, isValidSegment } from '@shared/remote/protocol'
 import { parseSiteConfig, siteConfigUrl, type SiteConfig } from '@shared/remote/site'
-import type { RemoteLoginInput, RemoteStatus } from '@shared/types'
+import type { LocalStatus, RemoteLoginInput, RemoteStatus } from '@shared/types'
 import type { EventMessage } from '@shared/remote/protocol'
+import { LocalAccess, localUrls } from '../local/access'
+import type { WebFiles } from '../local/server'
 import { RemoteRelay, type RelayHost } from './relay'
 
 /** 秘密の文字列を暗号化する仕組み（Electron の safeStorage） */
@@ -35,6 +39,10 @@ interface RemoteFile {
   passphrase: string
   /** 合言葉から鍵を作るときのソルト（base64url。合言葉を変えるたびに作り直す） */
   salt: string
+  /** ローカル接続（LAN から AWS を通さずにつなぐ口）を開くか */
+  localEnabled: boolean
+  /** ローカル接続で待ち受けるポート */
+  localPort: number
 }
 
 /** 合言葉の最低の長さ（短いと、AWS の側で暗号文を集められたときに総当たりで破られやすい） */
@@ -56,6 +64,9 @@ export interface RemoteServiceDeps {
   /** 見られているタブが変わった */
   onWatching?: (tabs: string[]) => void
   WebSocket?: WebSocketCtor
+  /** ローカル接続で配る画面（dist-web）。なければローカル接続は開けない */
+  webFiles?: () => WebFiles | null
+  log?: (msg: string) => void
 }
 
 function newPcId(): string {
@@ -68,6 +79,13 @@ export class RemoteService {
   private relay: RemoteRelay | null = null
   private connection: ConnectionState = 'closed'
   private detail = ''
+  private local: LocalAccess | null = null
+  private localDetail = ''
+  private localToken = 0
+  /** 前のローカル接続を閉じ終わるのを待つもの（同じポートで開き直すときに、先に放してもらう） */
+  private localStopped: Promise<void> = Promise.resolve()
+  /** 動かし始めたか（init の後）。設定を変えるだけのコマンドでは、ローカル接続を開かない */
+  private running = false
 
   constructor(private readonly deps: RemoteServiceDeps) {
     this.data = this.load()
@@ -84,6 +102,8 @@ export class RemoteService {
       site: null,
       passphrase: '',
       salt: '',
+      localEnabled: false,
+      localPort: LOCAL_DEFAULT_PORT,
     }
     if (!existsSync(this.deps.file)) return empty
     try {
@@ -98,6 +118,8 @@ export class RemoteService {
         site: raw.site ? parseSiteConfig(raw.site) : null,
         passphrase: typeof raw.passphrase === 'string' ? raw.passphrase : '',
         salt: typeof raw.salt === 'string' ? raw.salt : '',
+        localEnabled: raw.localEnabled === true,
+        localPort: isValidPort(raw.localPort) ? raw.localPort : LOCAL_DEFAULT_PORT,
       }
     } catch {
       return empty
@@ -120,8 +142,23 @@ export class RemoteService {
       loggedIn: this.data.refreshToken !== '' && this.data.site !== null,
       connection: this.connection,
       detail: this.detail,
-      watching: this.relay?.watchedTabs.length ?? 0,
+      watching: new Set([...(this.relay?.watchedTabs ?? []), ...(this.local?.watchedTabs ?? [])]).size,
       hasPassphrase: this.data.passphrase !== '' && this.data.salt !== '',
+      local: this.localStatus(),
+    }
+  }
+
+  private localStatus(): LocalStatus {
+    const l = this.local
+    const running = l?.running ?? false
+    return {
+      enabled: this.data.localEnabled,
+      port: this.data.localPort,
+      running,
+      urls: running ? localUrls(l!.port) : [],
+      fingerprint: running ? l!.fingerprint : '',
+      clients: l?.clients ?? 0,
+      detail: this.localDetail,
     }
   }
 
@@ -131,7 +168,9 @@ export class RemoteService {
 
   /** 起動したとき。有効でログイン済みならつなぐ */
   init(): void {
+    this.running = true
     if (this.data.enabled && this.status().loggedIn) this.start()
+    if (this.data.localEnabled) void this.startLocal()
   }
 
   /**
@@ -179,6 +218,11 @@ export class RemoteService {
     }
     this.save()
     this.start(tokens)
+    // 名前・合言葉が変わったかもしれないので、ローカル接続も開き直す
+    if (this.running && this.data.localEnabled) {
+      this.stopLocal()
+      await this.startLocal()
+    }
     return this.status()
   }
 
@@ -190,8 +234,35 @@ export class RemoteService {
     this.keyCache = null
     this.save()
     if (this.data.enabled && this.status().loggedIn) this.start()
+    if (this.running && this.data.localEnabled) {
+      this.stopLocal()
+      void this.startLocal()
+    }
     this.emit()
     return this.status()
+  }
+
+  /** ローカル接続の設定だけを変える（開き直さない。nagaya-service のコマンドから） */
+  configureLocal(opts: { enabled: boolean; port?: number }): void {
+    if (opts.port !== undefined && !isValidPort(opts.port)) throw new Error('ポートは 1024〜65535 の数にしてください')
+    if (opts.enabled && !this.status().hasPassphrase) throw new Error('先に、通信の暗号化の合言葉を決めてください')
+    this.data.localEnabled = opts.enabled
+    if (opts.port !== undefined) this.data.localPort = opts.port
+    this.save()
+  }
+
+  /**
+   * ローカル接続を開く・閉じる、ポートを変える。開くときは、開けたか（開けなければ理由）が分かってから返す。
+   * 開けなくても設定は残す（次の起動でも開こうとする）
+   */
+  async setLocal(opts: { enabled: boolean; port?: number }): Promise<RemoteStatus> {
+    this.configureLocal(opts)
+    this.stopLocal()
+    if (opts.enabled && this.running) await this.startLocal()
+    this.emit()
+    const st = this.status()
+    if (opts.enabled && this.running && !st.local.running && st.local.detail) throw new Error(st.local.detail)
+    return st
   }
 
   /** ログアウトする（つなぐのをやめ、トークンを消す） */
@@ -236,6 +307,77 @@ export class RemoteService {
     const check = await makeCheck(key, this.data.pcId)
     this.keyCache = { salt, key, check }
     return this.keyCache
+  }
+
+  /** ローカル接続を開く（先に、合言葉から鍵を作る）。開けなければ理由を localDetail に入れる */
+  private async startLocal(): Promise<void> {
+    if (this.local) return
+    const token = ++this.localToken
+    if (!this.status().hasPassphrase) {
+      this.localDetail = '通信の暗号化の合言葉を決めてください'
+      this.emit()
+      return
+    }
+    const files = this.deps.webFiles?.() ?? null
+    if (!files) {
+      this.localDetail = 'ブラウザ用の画面（dist-web）が見つかりません'
+      this.emit()
+      return
+    }
+    try {
+      const { key, check } = await this.keyMaterial()
+      await this.localStopped
+      if (token !== this.localToken) return
+      const local = new LocalAccess({
+        dataDir: dirname(this.deps.file),
+        port: this.data.localPort,
+        files,
+        pcId: this.data.pcId,
+        pcName: this.data.pcName,
+        version: this.deps.version,
+        host: this.deps.host,
+        key,
+        salt: this.data.salt,
+        check,
+        log: (m) => (this.deps.log ?? console.warn)(m),
+        onChange: () => {
+          if (this.local === local) this.emit()
+        },
+      })
+      await local.start()
+      if (token !== this.localToken) {
+        this.localStopped = local.stop()
+        return
+      }
+      this.local = local
+      this.localDetail = ''
+    } catch (e) {
+      if (token !== this.localToken) return
+      const err = e as NodeJS.ErrnoException
+      this.localDetail =
+        err.code === 'EADDRINUSE'
+          ? `ポート ${this.data.localPort} はほかのプログラムが使っています`
+          : err.code === 'EACCES'
+            ? `ポート ${this.data.localPort} で待ち受ける権限がありません`
+            : `ローカル接続を開けません: ${err.message}`
+    }
+    this.emit()
+  }
+
+  /** ローカル接続を閉じる */
+  private stopLocal(): void {
+    this.localToken++
+    this.localDetail = ''
+    const l = this.local
+    this.local = null
+    if (l) this.localStopped = l.stop()
+  }
+
+  /** 終わる（AppSync Events との接続も、ローカル接続も閉じる） */
+  shutdown(): void {
+    this.running = false
+    this.stop()
+    this.stopLocal()
   }
 
   /** つなぐ（先に、合言葉から鍵を作る） */
@@ -340,28 +482,33 @@ export class RemoteService {
 
   // ---- この PC の nagaya から ----
 
-  /** つないでいるか（ログインしてつなぐ設定になっている） */
+  /** つないでいるか（AppSync Events か、ローカル接続のどちらか） */
   get active(): boolean {
-    return this.relay !== null
+    return this.relay !== null || this.local !== null
   }
 
   layoutChanged(): void {
     this.relay?.layoutChanged()
+    this.local?.layoutChanged()
   }
 
   tabChanged(tabId: string): void {
     this.relay?.tabChanged(tabId)
+    this.local?.tabChanged(tabId)
   }
 
   event(name: EventMessage['name'], d: unknown): void {
     this.relay?.event(name, d)
+    this.local?.event(name, d)
   }
 
   output(tabId: string, data: string): void {
     this.relay?.output(tabId, data)
+    this.local?.output(tabId, data)
   }
 
   resized(tabId: string, cols: number, rows: number): void {
     this.relay?.resized(tabId, cols, rows)
+    this.local?.resized(tabId, cols, rows)
   }
 }
