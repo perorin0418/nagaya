@@ -9,6 +9,7 @@
 import '@xterm/xterm/css/xterm.css'
 import '../renderer/src/styles.css'
 import './web.css'
+import { credentialsFor, CredentialKeeper, realFetch, S3Client } from '@shared/box/aws'
 import { EventsClient, type ConnectionState, type WebSocketCtor } from '@shared/remote/appsync'
 import { isLocalSiteConfig } from '@shared/remote/local'
 import { parseSiteConfig, type SiteConfig } from '@shared/remote/site'
@@ -16,6 +17,7 @@ import { terminals } from '../renderer/src/terminals'
 import '../renderer/src/termTheme' // テーマを先に当てる
 import { createRemoteApi } from './api'
 import { forgetLogin, resume, showLogin } from './auth'
+import { showBox } from './box'
 import { h } from './dom'
 import { startControlLock } from './control'
 import { browserKeyStore } from './keystore'
@@ -111,6 +113,7 @@ async function boot(): Promise<void> {
     },
     unlock: () => showUnlock(m),
     local,
+    openBox: boxOpener(site, keeper),
   })
   // ブラウザのタブが隠れている（後ろのタブ・最小化）あいだは、画面と出力を止める
   const syncVisibility = (): void => m.setPaused(document.visibilityState === 'hidden')
@@ -125,6 +128,22 @@ async function boot(): Promise<void> {
   // StrictMode は使わない（端末を二重に作らないため）
   createRoot(root).render(<App />)
   addKeyBar()
+}
+
+/** 宅配ボックスの窓を開く関数（サイトに宅配ボックスがないとき・ローカル接続のときは undefined） */
+function boxOpener(site: SiteConfig | 'local', keeper: Awaited<ReturnType<typeof resume>>): (() => void) | undefined {
+  if (site === 'local' || !site.box || !keeper) return undefined
+  const box = site.box
+  let s3: S3Client | null = null
+  return () => {
+    s3 ??= new S3Client(
+      { region: site.region, bucket: box.bucket },
+      new CredentialKeeper(async () =>
+        credentialsFor({ region: site.region, identityPoolId: box.identityPoolId, userPoolId: site.userPoolId }, realFetch, await keeper.getToken()),
+      ),
+    )
+    showBox(s3)
+  }
 }
 
 /** スマホ用のキーの列（ソフトウェアキーボードにないキー） */

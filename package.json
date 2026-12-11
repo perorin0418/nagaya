@@ -16,6 +16,7 @@
     "build:web": "vite build --config vite.web.config.mts",
     "build:service": "npm run build:web && vite build --config vite.sea.config.mts --mode service && node scripts/build-sea.mjs service",
     "build:cli": "vite build --config vite.sea.config.mts --mode cli && node scripts/build-sea.mjs cli",
+    "build:box": "vite build --config vite.sea.config.mts --mode box && node scripts/build-sea.mjs box",
     "build:pty-linux": "node scripts/build-pty-linux.mjs --install",
     "build:service-packages": "node scripts/build-service-packages.mjs",
     "dev:web": "vite --config vite.web.config.mts",

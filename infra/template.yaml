@@ -150,6 +150,175 @@ Resources:
               StringEquals:
                 AWS:SourceArn: !Sub 'arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${SiteDistribution}'
 
+  # ---- 宅配ボックス（docs/takuhai-box.md） ----
+  # koya 用のアカウントは、人のユーザーと別のユーザープールに置く。
+  # AppSync Events は人のユーザープールだけを受け付けるので、koya 用のアカウントでは中継機とのやり取りにつなげない
+  KoyaUserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub '${Prefix}-koya'
+      AdminCreateUserConfig:
+        AllowAdminCreateUserOnly: true
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 32
+          RequireUppercase: false
+          RequireLowercase: false
+          RequireNumbers: false
+          RequireSymbols: false
+      AccountRecoverySetting:
+        RecoveryMechanisms:
+          - Name: admin_only
+            Priority: 1
+
+  KoyaUserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref KoyaUserPool
+      ClientName: !Sub '${Prefix}-koya-client'
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_PASSWORD_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+      PreventUserExistenceErrors: ENABLED
+      IdTokenValidity: 1
+      AccessTokenValidity: 1
+      RefreshTokenValidity: 1
+      TokenValidityUnits:
+        IdToken: hours
+        AccessToken: hours
+        RefreshToken: days
+
+  # 荷物の置き場所。中身は暗号文だけ。1 日で消す
+  BoxBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-parcels
+            Status: Enabled
+            Prefix: box/
+            ExpirationInDays: 1
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+      # ブラウザ（サイト）から直接読み書きする。分割アップロードの部分の ETag を読めるようにする
+      CorsConfiguration:
+        CorsRules:
+          - AllowedOrigins:
+              - !Sub 'https://${SiteDistribution.DomainName}'
+            AllowedMethods: [GET, PUT, POST, DELETE, HEAD]
+            AllowedHeaders: ['*']
+            ExposedHeaders: [ETag]
+            MaxAge: 3600
+
+  # ログインした人・koya に、一時的な AWS の権限を渡す
+  IdentityPool:
+    Type: AWS::Cognito::IdentityPool
+    Properties:
+      IdentityPoolName: !Sub '${Prefix}_box'
+      AllowUnauthenticatedIdentities: false
+      CognitoIdentityProviders:
+        - ClientId: !Ref UserPoolClient
+          ProviderName: !GetAtt UserPool.ProviderName
+        - ClientId: !Ref KoyaUserPoolClient
+          ProviderName: !GetAtt KoyaUserPool.ProviderName
+
+  BoxHumanRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: cognito-identity.amazonaws.com
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                cognito-identity.amazonaws.com:aud: !Ref IdentityPool
+              ForAnyValue:StringLike:
+                cognito-identity.amazonaws.com:amr: authenticated
+      Policies:
+        - PolicyName: box
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject, s3:DeleteObject, s3:AbortMultipartUpload]
+                Resource: !Sub '${BoxBucket.Arn}/box/*'
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt BoxBucket.Arn
+                Condition:
+                  StringLike:
+                    s3:prefix: 'box/*'
+
+  # koya は、置くことと、受け取り番号を知っているものを取ることだけ（一覧・削除はできない）
+  BoxKoyaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: cognito-identity.amazonaws.com
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                cognito-identity.amazonaws.com:aud: !Ref IdentityPool
+              ForAnyValue:StringLike:
+                cognito-identity.amazonaws.com:amr: authenticated
+      Policies:
+        - PolicyName: box
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject, s3:AbortMultipartUpload]
+                Resource: !Sub '${BoxBucket.Arn}/box/*'
+
+  # どのユーザープールのクライアントでログインしたか（トークンの aud）で、ロールを選ぶ。合わなければ権限を渡さない
+  IdentityPoolRoles:
+    Type: AWS::Cognito::IdentityPoolRoleAttachment
+    Properties:
+      IdentityPoolId: !Ref IdentityPool
+      Roles:
+        authenticated: !GetAtt BoxKoyaRole.Arn
+      RoleMappings:
+        human:
+          IdentityProvider: !Sub '${UserPool.ProviderName}:${UserPoolClient}'
+          Type: Rules
+          AmbiguousRoleResolution: Deny
+          RulesConfiguration:
+            Rules:
+              - Claim: aud
+                MatchType: Equals
+                Value: !Ref UserPoolClient
+                RoleARN: !GetAtt BoxHumanRole.Arn
+        koya:
+          IdentityProvider: !Sub '${KoyaUserPool.ProviderName}:${KoyaUserPoolClient}'
+          Type: Rules
+          AmbiguousRoleResolution: Deny
+          RulesConfiguration:
+            Rules:
+              - Claim: aud
+                MatchType: Equals
+                Value: !Ref KoyaUserPoolClient
+                RoleARN: !GetAtt BoxKoyaRole.Arn
+
 Outputs:
   SiteUrl:
     Description: ブラウザで開く URL（PC の nagaya の「リモート接続の設定」にも入れる）
@@ -168,3 +337,11 @@ Outputs:
     Value: !GetAtt EventApi.Dns.Http
   EventRealtimeHost:
     Value: !GetAtt EventApi.Dns.Realtime
+  IdentityPoolId:
+    Value: !Ref IdentityPool
+  BoxBucketName:
+    Value: !Ref BoxBucket
+  KoyaUserPoolId:
+    Value: !Ref KoyaUserPool
+  KoyaUserPoolClientId:
+    Value: !Ref KoyaUserPoolClient

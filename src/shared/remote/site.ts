@@ -10,6 +10,8 @@ export interface SiteConfig {
   httpHost: string
   /** AppSync Events のリアルタイムのドメイン */
   realtimeHost: string
+  /** 宅配ボックス（ID プールと荷物のバケット）。古いスタックで配置したサイトにはない */
+  box?: { identityPoolId: string; bucket: string }
 }
 
 const HOST = /^[A-Za-z0-9.-]+$/
@@ -28,6 +30,10 @@ export function parseSiteConfig(v: unknown): SiteConfig | null {
   }
   if (!REGION.test(cfg.region) || !cfg.userPoolId || !cfg.clientId) return null
   if (!HOST.test(cfg.httpHost) || !HOST.test(cfg.realtimeHost)) return null
+  const box = o.box as Record<string, unknown> | undefined
+  if (box && typeof box.identityPoolId === 'string' && box.identityPoolId && typeof box.bucket === 'string' && /^[a-z0-9.-]+$/.test(box.bucket)) {
+    cfg.box = { identityPoolId: box.identityPoolId, bucket: box.bucket }
+  }
   return cfg
 }
 

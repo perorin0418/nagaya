@@ -9,6 +9,9 @@
 //   node scripts/build-sea.mjs cli
 //     Node の公式の Linux 用と Windows 用に、束ねたプログラムだけを埋め込む（node-pty も判定ルールも要らない）。
 //     出力: dist-cli/nagaya-cli-<版>-linux-x64、dist-cli/nagaya-cli-<版>-win-x64.exe
+//   node scripts/build-sea.mjs box
+//     宅配ボックスのコマンド（koya のコンテナの中で使う）。Node の公式の Linux 用に、束ねたプログラムだけを埋め込む。
+//     出力: dist-box/nagaya-box-<版>-linux-x64（Node があるコンテナなら、dist-box/nagaya-box.cjs をそのまま node で動かしてもよい）
 //
 // 埋め込みのもとは、埋め込む先と同じ版の Node（Linux 用）で作る。コードキャッシュとスナップショットを使わないので、
 // Windows 用にも使える。
@@ -28,8 +31,8 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const cache = join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'nagaya-build')
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 const target = process.argv[2]
-if (target !== 'service' && target !== 'cli') {
-  console.error('使い方: node scripts/build-sea.mjs <service|cli>')
+if (target !== 'service' && target !== 'cli' && target !== 'box') {
+  console.error('使い方: node scripts/build-sea.mjs <service|cli|box>')
   process.exit(2)
 }
 const name = `nagaya-${target}`
@@ -127,6 +130,10 @@ if (target === 'service') {
   const exe = join(out, `${name}-${pkg.version}-linux-x64`)
   inject(node, node, exe, { 'pty.node': pty, 'rules.json': join(out, 'rules.json'), 'web.json': join(out, 'web.json') })
   console.log(`作りました: dist-service/${exe.split('/').pop()}（Node ${version}・glibc 2.28 以上の Linux x64）`)
+} else if (target === 'box') {
+  const linux = join(out, `${name}-${pkg.version}-linux-x64`)
+  inject(node, node, linux)
+  console.log(`作りました: dist-box/${linux.split('/').pop()}（Node ${version}）`)
 } else {
   const linux = join(out, `${name}-${pkg.version}-linux-x64`)
   inject(node, node, linux)
