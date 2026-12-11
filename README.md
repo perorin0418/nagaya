@@ -276,6 +276,7 @@ koya の中で作ったファイル（テスト用のバイナリなど）をブ
 
 - **準備（最初に 1 回）**: `infra/deploy.sh` のあと、`infra/box-setup.sh` で koya 用の設定の 1 行を出し、koya を動かすホストごとに koya の設定に入れる（[infra/README.md](infra/README.md)）。
   koya はコンテナに、コマンド `nagaya-box` と、設定（環境変数 `NAGAYA_BOX`）を渡す
+  コマンドはリリースの `nagaya-box-<版>-linux-x64`（Linux）か `nagaya-box-<版>-win-x64.zip`（Windows。中の `nagaya-box.exe` を使う）。koya の外（Windows など）でも、設定の 1 行を入れれば使える
 - **koya → ブラウザ**: Claude に「`nagaya-box drop test.bin` で送って」と頼む。コマンドが出した **引換券**（`7K3Q9M-` に続けて 26 文字）を Claude が伝えるので、
   ブラウザのサイドバーの「宅配ボックス」で窓を開き、「受け取る」に貼って「保存…」（窓は別に開くので、端末の文字をコピーしながら使える）
 - **ブラウザ → koya**: 宅配ボックスの窓の「送る」でファイルを選ぶ。出てきた `nagaya-box pickup <引換券>` を Claude に渡して、実行してもらう
