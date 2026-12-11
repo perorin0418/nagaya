@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { RemoteRelay, type RelayClient, type RelayHost } from '../src/main/remote/relay'
+import { NOT_CONTROLLER_ERROR, RemoteRelay, type RelayClient, type RelayHost } from '../src/main/remote/relay'
 import { asDownMessage, parseEvent, type DownMessage } from '../src/shared/remote/protocol'
 import { Outbox } from '../src/shared/remote/outbox'
 import type { Layout } from '../src/shared/types'
@@ -179,6 +179,59 @@ describe('RemoteRelay（中継機）', () => {
     t.setNow(91_000)
     t.relay.expireLeases()
     expect(t.relay.watchedTabs).toEqual([])
+  })
+
+  it('主導権を持つブラウザを知らせ、ほかのブラウザの入力・大きさ・状態を変える呼び出しは受け付けない', async () => {
+    const t = setup()
+    t.up({ t: 'hello', c: 'b1' })
+    await vi.advanceTimersByTimeAsync(50)
+    expect(t.down().filter((m) => m.t === 'ctl')).toEqual([{ t: 'ctl', c: null }])
+    t.up({ t: 'claim', c: 'b1' })
+    await vi.advanceTimersByTimeAsync(50)
+    expect(t.down().filter((m) => m.t === 'ctl').at(-1)).toEqual({ t: 'ctl', c: 'b1' })
+    expect(t.relay.controllerId).toBe('b1')
+    t.up({ t: 'watch', c: 'b1', tabs: ['t1'] })
+    t.up({ t: 'watch', c: 'b2', tabs: ['t1'] })
+    // 主導権のないブラウザ: 入力は受け取ったことにして捨てる。大きさは変えない
+    t.up({ t: 'in', c: 'b2', tab: 't1', d: 'x', s: 0 })
+    t.up({ t: 'size', c: 'b2', tab: 't1', cols: 40, rows: 20 })
+    expect(t.host.input).not.toHaveBeenCalled()
+    expect(t.host.resize).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(50)
+    expect(t.down()).toContainEqual({ t: 'ack', c: 'b2', s: 0 })
+    // 読むだけの呼び出しは受け、状態を変える呼び出しは断る
+    t.up({ t: 'rpc', c: 'b2', id: 'r1', m: 'getLayout', a: [] })
+    t.up({ t: 'rpc', c: 'b2', id: 'r2', m: 'removeSession', a: ['s1'] })
+    await vi.advanceTimersByTimeAsync(50)
+    expect(t.host.rpc.mock.calls.map(([m]) => m)).toEqual(['getLayout'])
+    expect(t.down()).toContainEqual({ t: 'rpc-r', c: 'b2', id: 'r2', ok: false, r: undefined, e: NOT_CONTROLLER_ERROR })
+    // 主導権を持つブラウザは操作できる
+    t.up({ t: 'in', c: 'b1', tab: 't1', d: 'a', s: 0 })
+    t.up({ t: 'size', c: 'b1', tab: 't1', cols: 50, rows: 20 })
+    t.up({ t: 'rpc', c: 'b1', id: 'r3', m: 'removeSession', a: ['s1'] })
+    expect(t.host.input).toHaveBeenCalledWith('t1', 'a')
+    expect(t.host.resize).toHaveBeenCalledWith('t1', 50, 20)
+    expect(t.host.rpc).toHaveBeenLastCalledWith('removeSession', ['s1'])
+    // 取り替える
+    t.up({ t: 'claim', c: 'b2' })
+    t.up({ t: 'size', c: 'b2', tab: 't1', cols: 40, rows: 20 })
+    expect(t.relay.controllerId).toBe('b2')
+    expect(t.host.resize).toHaveBeenLastCalledWith('t1', 40, 20)
+  })
+
+  it('主導権を持つブラウザから知らせが途絶えたら、主導権を「なし」に戻す', async () => {
+    const t = setup()
+    t.up({ t: 'claim', c: 'b1' })
+    t.setNow(60_000)
+    t.up({ t: 'watch', c: 'b1', tabs: [] })
+    t.setNow(100_000)
+    t.relay.expireLeases()
+    expect(t.relay.controllerId).toBe('b1')
+    t.setNow(160_000)
+    t.relay.expireLeases()
+    expect(t.relay.controllerId).toBeNull()
+    await vi.advanceTimersByTimeAsync(50)
+    expect(t.down().filter((m) => m.t === 'ctl').at(-1)).toEqual({ t: 'ctl', c: null })
   })
 
   it('止めるときは「いなくなった」を送る', async () => {

@@ -365,6 +365,12 @@
   white-space: nowrap;
 }
 
+/* ---- 主導権のロック（接続の知らせより下、ほかのすべてより上） ---- */
+.overlay.control-lock {
+  z-index: 80;
+  background: rgba(0, 0, 0, 0.5);
+}
+
 /* ---- スマホのキーの列 ---- */
 .key-bar {
   display: none;

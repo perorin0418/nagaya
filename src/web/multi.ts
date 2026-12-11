@@ -3,6 +3,8 @@
  * - ロビーで見つけた PC ごとに PcLink を持ち、セッション一覧をまとめる（グループ・セッションに pcId を付ける）
  * - タブ・セッション・グループの ID から、どの PC への操作かを振り分ける
  * - 一度見つけた PC は覚えておき、いまつながっていなくても「オフライン」として出す
+ * - 主導権（操作できるブラウザ）: つないでいる PC のどれか 1 つでも、このブラウザが主導権を持っていなければ
+ *   ロックする（入力・大きさの求めを送らない）。主導権を取るときは、つないでいるすべての PC に求める
  * 画面（DOM）には依存しない。
  */
 import type { DetectResult } from '@shared/detect'
@@ -51,7 +53,17 @@ interface PcEntry {
   check: Envelope | null
   /** 鍵を探している最中 */
   opening: boolean
+  /** 最後に知った、主導権を持つブラウザ（誰かが持っていたとき。まだ知らなければ undefined） */
+  lastController: string | undefined
 }
+
+/**
+ * 主導権の状態。
+ * - free: ロックしない（このブラウザが主導権を持っている、またはまだ分からない）
+ * - other: ほかのブラウザが主導権を持っている PC がある
+ * - none: 主導権を持つブラウザがいない PC がある（前に持っていたブラウザがいなくなった）
+ */
+export type ControlState = 'free' | 'other' | 'none'
 
 export interface MultiEvents {
   /** PC の一覧・セッション一覧が変わった */
@@ -66,6 +78,8 @@ export interface MultiEvents {
   clipboard?(text: string): void
   /** PC からの、利用者に見せる知らせ（更新に失敗したなど） */
   notice?(pcId: string, message: string, detail: string): void
+  /** 主導権の状態が変わったかもしれない（controlState() で確かめる） */
+  control?(): void
 }
 
 export class MultiPc {
@@ -118,6 +132,7 @@ export class MultiPc {
       salt: null,
       check: null,
       opening: false,
+      lastController: undefined,
     }
   }
 
@@ -245,6 +260,7 @@ export class MultiPc {
           this.emit('notice', id, String(n.message ?? ''), String(n.detail ?? ''))
         }
       },
+      control: (c) => this.onControl(id, c),
     })
     link.start()
     if (this.connected) link.connected()
@@ -278,6 +294,64 @@ export class MultiPc {
     pc.link = null
     pc.layout = { groups: [], sessions: [] }
     this.reindex()
+    this.emit('control')
+  }
+
+  // ---- 主導権 ----
+
+  /** ある PC で、主導権を持つブラウザが分かった・変わった */
+  private onControl(pcId: string, c: string | null): void {
+    const pc = this.pcs.get(pcId)
+    if (!pc?.link) return
+    if (c === null) {
+      // 誰も持っていない: このブラウザが持っていた（PC が起動し直した）か、初めてつないだ PC で、
+      // ほかの PC でロックされていなければ、そのまま取る。ほかのブラウザが持っていたなら、ボタンで取るのを待つ
+      const mine = pc.lastController === undefined || pc.lastController === this.clientId
+      if (mine && !this.lockedByOthers(pcId)) pc.link.claim()
+    } else {
+      pc.lastController = c
+    }
+    this.emit('control')
+  }
+
+  /** except 以外の PC に、ロックの理由になる PC があるか */
+  private lockedByOthers(except: string): boolean {
+    return this.onlineLinks().some(([id, link]) => id !== except && this.locks(link))
+  }
+
+  /**
+   * この PC がロックの理由になるか。ほかのブラウザが持っている、または誰も持っていない（自分から求めている最中を除く）とき。
+   * まだ分からないときは、ロックしない
+   */
+  private locks(link: PcLink): boolean {
+    const c = link.controller
+    if (c === undefined || c === this.clientId) return false
+    return c !== null || !link.claimPending
+  }
+
+  private onlineLinks(): [string, PcLink][] {
+    return [...this.pcs.values()].filter((p) => p.online && p.link).map((p) => [p.id, p.link!])
+  }
+
+  /** 主導権の状態 */
+  controlState(): ControlState {
+    let state: ControlState = 'free'
+    for (const [, link] of this.onlineLinks()) {
+      if (!this.locks(link)) continue
+      if (link.controller !== null) return 'other'
+      state = 'none'
+    }
+    return state
+  }
+
+  /** 主導権を求めて、まだ取れたと知らせが来ていない PC があるか */
+  claimPending(): boolean {
+    return this.onlineLinks().some(([, link]) => link.claimPending)
+  }
+
+  /** つないでいるすべての PC に、このブラウザに主導権を移してもらう */
+  claimAll(): void {
+    for (const [, link] of this.onlineLinks()) link.claim()
   }
 
   private saveKnown(): void {
@@ -467,11 +541,14 @@ export class MultiPc {
     for (const pc of this.pcs.values()) pc.link?.setWatched(eff.filter((t) => this.owner.get(t) === pc.id))
   }
 
+  /** ロックしているあいだは送らない（PC も受け付けないが、送り直しが続かないように） */
   input(tab: string, d: string): void {
+    if (this.controlState() !== 'free') return
     this.linkOrNull(tab)?.input(tab, d)
   }
 
   requestSize(tab: string, cols: number, rows: number): void {
+    if (this.controlState() !== 'free') return
     this.linkOrNull(tab)?.requestSize(tab, cols, rows)
   }
 

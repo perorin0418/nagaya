@@ -430,6 +430,15 @@ class TerminalManager {
     this.link?.requestSize(e.id, want.cols, want.rows)
   }
 
+  /** すべての端末を、この画面の大きさに戻してもらう（このブラウザが主導権を取ったとき） */
+  refitAll(): void {
+    for (const e of this.entries.values()) {
+      e.foreignSize = false
+      this.link?.forgetSize(e.id)
+      this.fitEntry(e)
+    }
+  }
+
   /** ほかのブラウザに合わせた大きさを、この画面の大きさに戻してもらう（このブラウザで触ったとき） */
   private reclaimSize(e: Entry): void {
     if (!e.foreignSize) return

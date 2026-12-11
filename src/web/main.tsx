@@ -17,6 +17,7 @@ import '../renderer/src/termTheme' // テーマを先に当てる
 import { createRemoteApi } from './api'
 import { forgetLogin, resume, showLogin } from './auth'
 import { h } from './dom'
+import { startControlLock } from './control'
 import { browserKeyStore } from './keystore'
 import { LocalClient, localWsUrl } from './local'
 import { MultiPc } from './multi'
@@ -115,6 +116,8 @@ async function boot(): Promise<void> {
   const syncVisibility = (): void => m.setPaused(document.visibilityState === 'hidden')
   document.addEventListener('visibilitychange', syncVisibility)
   syncVisibility()
+  // ほかの場所で操作しているあいだは、ウィンドウ全体をロックする
+  startControlLock({ multi: m, onAcquired: () => terminals.refitAll() })
   multi.start()
   client.start()
   root.replaceChildren()
