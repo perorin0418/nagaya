@@ -407,84 +407,174 @@
   }
 }
 
-/* ---- 宅配ボックス ---- */
-.box-dialog {
-  width: min(600px, calc(100vw - 32px));
+/* ---- 宅配ボックス（別の窓。src/web/box.ts） ---- */
+body.box-window {
+  overflow: auto;
+  background: var(--bg);
 }
-.box-tabs {
+.bw {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 20px 16px 24px;
   display: flex;
-  gap: 4px;
-  border-bottom: 1px solid var(--border);
+  flex-direction: column;
+  gap: 14px;
 }
-.box-tab {
-  font: inherit;
+.bw-head h1 {
+  margin: 0;
+  font-size: 18px;
+}
+.bw-head p {
+  margin: 4px 0 0;
+  font-size: 13px;
   color: var(--text2);
-  background: none;
-  border: none;
-  border-bottom: 2px solid transparent;
-  padding: 6px 12px;
-  cursor: pointer;
 }
-.box-tab.active {
-  color: var(--text);
-  border-bottom-color: currentColor;
-}
-.box-panel {
+.bw-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px 18px;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  min-height: 120px;
 }
-.box-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+.bw-card h2 {
+  margin: 0;
+  font-size: 15px;
 }
-.box-row > input:not([type='file']) {
-  flex: 1 1 240px;
+.bw-card .buttons {
+  margin-top: 2px;
 }
-.box-row > input[type='file'] {
-  flex: 1 1 240px;
+.bw input:not([type='file']) {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 7px 9px;
   min-width: 0;
+  width: 100%;
 }
-.box-info {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+.bw input:not([type='file']):focus {
+  outline: none;
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px rgba(55, 138, 221, 0.25);
 }
-.box-file {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  overflow-wrap: anywhere;
-}
-.box-file span,
-.box-status {
-  color: var(--text2);
+.bw input.mono,
+.bw .mono {
+  font-family: var(--mono);
   font-size: 13px;
 }
-.box-status {
-  flex: 1;
-}
-.box-list {
+.bw-field {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  max-height: 40vh;
-  overflow: auto;
 }
-.box-list-head {
-  justify-content: space-between;
+.bw-field > span,
+.bw-meta,
+.bw-status,
+.bw-empty {
+  font-size: 13px;
+  color: var(--text2);
 }
-.box-item {
+.bw-status:empty {
+  display: none;
+}
+.bw-card .error {
+  color: var(--red-fg);
+  font-size: 13px;
+}
+.bw-card .error:empty {
+  display: none;
+}
+.bw-parcel {
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--blue);
+  border-radius: 8px;
+  padding: 8px 12px;
+  background: var(--bg);
+  overflow-wrap: anywhere;
+}
+.bw-name {
+  font-weight: 600;
+}
+.bw-progress {
+  width: 100%;
+  height: 6px;
+  accent-color: var(--blue);
+}
+.bw-drop {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 84px;
+  padding: 12px;
+  border: 1.5px dashed var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text2);
+  font-size: 13px;
+  text-align: center;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.bw-drop:hover,
+.bw-drop.over {
+  border-color: var(--blue);
+  color: var(--text);
+}
+.bw-drop.chosen {
+  border-style: solid;
+  color: var(--text);
+  font-weight: 600;
+}
+.bw-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+.bw-result {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.bw-copy {
+  display: flex;
+  gap: 8px;
+}
+.bw-copy button,
+.bw-del {
+  flex: none;
+  border: 1px solid var(--border);
+  background: transparent;
+  border-radius: 6px;
+  padding: 6px 14px;
+  cursor: pointer;
+}
+.bw-list {
+  display: flex;
+  flex-direction: column;
+}
+.bw-item {
   display: grid;
   grid-template-columns: 7em 1fr auto auto;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
+  padding: 6px 0;
   font-size: 13px;
+  border-bottom: 1px solid var(--border);
 }
-.box-item .mono,
-.box-ticket {
-  font-family: var(--mono);
+.bw-item:last-child {
+  border-bottom: none;
+}
+.bw-del {
+  padding: 3px 10px;
+  font-size: 12px;
+  color: var(--red-fg);
+}
+.bw-copy button:hover,
+.bw-del:hover {
+  background: var(--hover);
 }

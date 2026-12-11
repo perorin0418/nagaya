@@ -144,7 +144,7 @@ async function drop(args: string[]): Promise<void> {
   }
   console.log(`送りました: ${name}（${human(st.size)}）`)
   console.log(`引換券: ${ticket}`)
-  console.log('この引換券を、そのまま利用者に伝えてください。ブラウザの nagaya の ≡ →「宅配ボックス」→「受け取る」に貼ると受け取れます（1 日で消えます）。')
+  console.log('この引換券を、そのまま利用者に伝えてください。ブラウザの nagaya のサイドバーの「宅配ボックス」→「受け取る」に貼ると受け取れます（1 日で消えます）。')
 }
 
 async function pickup(args: string[]): Promise<void> {

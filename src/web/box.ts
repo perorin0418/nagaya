@@ -1,20 +1,27 @@
 /**
  * 宅配ボックスの窓（ブラウザ。設計は docs/takuhai-box.md）。
- * - 受け取る: 引換券を貼る → ファイル名と大きさを見せる → 保存（ダウンロードしながら復号する）
- * - 送る: ファイルを選ぶ → 暗号化して上げる → 引換券を見せる（koya で nagaya-box pickup に渡す）
- * - 一覧: 置いてある荷物（受け取り番号・大きさ・日時）と削除
+ * 別の窓（ポップアップ）に出す。nagaya の画面に重ねないので、開いたまま端末の文字を選んでコピーできる。
+ * 窓の中身は、この（開いた側の）スクリプトが作って動かす。ログインと S3 の資格情報は開いた側にあり、窓には渡さない。
+ *
+ * 1 つの窓に、上から順に 3 つを並べる。
+ * - 受け取る: 引換券を貼る → ファイル名と大きさが出る → 保存（ダウンロードしながら復号する）
+ * - 送る: ファイルを選ぶ → 暗号化して上げる → 引換券が出る（koya で nagaya-box pickup に渡す）
+ * - 置いてある荷物: 受け取り番号・大きさ・日時と、消すボタン
  */
 import type { S3Client } from '@shared/box/aws'
-import { BoxCryptoError, sealedSize } from '@shared/box/crypto'
+import { BoxCryptoError, extractTicket, parseTicket, sealedSize } from '@shared/box/crypto'
 import { BoxError, listBox, peek, receive, removeParcel, send, type Parcel, type Sink } from '@shared/box/transfer'
-import { confirmDialog } from '../renderer/src/menu'
-import { h } from './dom'
+import { alertDialog, confirmDialog } from '../renderer/src/menu'
+import { hIn } from './dom'
 
 interface SaveFilePicker {
   showSaveFilePicker?: (opts: { suggestedName: string }) => Promise<{
     createWritable(): Promise<{ write(data: Uint8Array): Promise<void>; close(): Promise<void>; abort(): Promise<void> }>
   }>
 }
+
+const WINDOW_NAME = 'nagaya-box'
+const WINDOW_FEATURES = 'popup,width=560,height=760'
 
 function human(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
@@ -35,165 +42,320 @@ function when(ms: number): string {
 }
 
 function message(e: unknown): string {
-  if (e instanceof DOMException && e.name === 'AbortError') return '保存をやめました'
+  // 保存先を選ぶ窓でやめたとき（別の窓の DOMException なので、instanceof では見ない）
+  if ((e as { name?: unknown } | null)?.name === 'AbortError') return '保存をやめました'
   if (e instanceof BoxError || e instanceof BoxCryptoError) return e.message
   return `うまくいきませんでした: ${(e as Error).message}`
 }
 
-let opened = false
+/** 暗号文の大きさから、中身のだいたいの大きさ（塊ごとの検査の値を引く） */
+function approxPlain(sealed: number): number {
+  let plain = sealed
+  while (plain > 0 && sealedSize(plain) > sealed) plain -= 16
+  return Math.max(0, plain)
+}
 
-/** 宅配ボックスの窓を出す（出していれば何もしない） */
+let current: Window | null = null
+
+/** 宅配ボックスの窓を開く（開いていれば前に出す） */
 export function showBox(s3: S3Client): void {
-  if (opened) return
-  opened = true
-  /** 送る・受け取るの途中か（閉じる前に確かめる） */
-  let busy = false
-
-  const overlay = h('div', { class: 'overlay' })
-  const tabs = h('div', { class: 'box-tabs', role: 'tablist' })
-  const panels = h('div', { class: 'box-panels' })
-  const closeBtn = h('button', { type: 'button' }, '閉じる')
-  const dialog = h(
-    'div',
-    { class: 'dialog box-dialog', role: 'dialog', 'aria-label': '宅配ボックス' },
-    h('h2', {}, '宅配ボックス'),
-    h('div', { class: 'confirm-detail' }, 'koya とファイルをやり取りします。荷物は暗号化して置き、1 日で消えます。'),
-    tabs,
-    panels,
-    h('div', { class: 'buttons' }, closeBtn),
-  )
-  overlay.append(dialog)
-
-  const close = async (): Promise<void> => {
-    if (busy && !(await confirmDialog('やり取りの途中です。閉じますか？', '閉じると、送っている・受け取っているものは途中でやめます。', '閉じる'))) return
-    overlay.remove()
-    opened = false
+  if (current && !current.closed) {
+    current.focus()
+    return
   }
-  closeBtn.addEventListener('click', () => void close())
-  overlay.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') void close()
-  })
+  const win = window.open('', WINDOW_NAME, WINDOW_FEATURES)
+  if (!win) {
+    void alertDialog('宅配ボックスの窓を開けません', 'ブラウザがポップアップを止めました。このサイトのポップアップを許してから、もう一度開いてください。')
+    return
+  }
+  current = win
+  build(win, s3)
+}
 
-  const setBusy = (on: boolean): void => {
-    busy = on
+/** 開いた窓の中に画面を作る */
+function build(win: Window, s3: S3Client): void {
+  const doc = win.document
+  doc.open()
+  doc.write('<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>宅配ボックス - nagaya</title></head><body class="box-window"></body></html>')
+  doc.close()
+  const h = hIn(doc)
+
+  // 見た目は nagaya の画面と同じ（スタイルを写す。テーマの切り替えにも付いていく）
+  for (const n of document.head.querySelectorAll('link[rel="stylesheet"], style')) doc.head.append(doc.importNode(n, true))
+  for (const n of document.head.querySelectorAll('link[rel="icon"]')) doc.head.append(doc.importNode(n, true))
+  const syncTheme = (): void => {
+    const t = document.documentElement.getAttribute('data-theme')
+    if (t) doc.documentElement.setAttribute('data-theme', t)
+    else doc.documentElement.removeAttribute('data-theme')
+  }
+  syncTheme()
+  const themeWatch = new MutationObserver(syncTheme)
+  themeWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
+
+  /** 窓が閉じられたか（送る・受け取るを途中でやめる） */
+  let closed = false
+  /** 送る・受け取るの途中か */
+  let busy = 0
+  const onMainHide = (): void => win.close()
+  window.addEventListener('pagehide', onMainHide)
+  win.addEventListener('beforeunload', (e) => {
+    if (busy > 0) e.preventDefault()
+  })
+  win.addEventListener('pagehide', () => {
+    closed = true
+    themeWatch.disconnect()
+    window.removeEventListener('pagehide', onMainHide)
+    if (current === win) current = null
+  })
+  const checkOpen = (): void => {
+    if (closed) throw new BoxError('窓を閉じたので、やめました')
+  }
+
+  const progressBar = (): HTMLProgressElement => {
+    const p = h('progress', { class: 'bw-progress', max: '100', value: '0' })
+    p.hidden = true
+    return p
+  }
+  const setProgress = (p: HTMLProgressElement, done: number, total: number): void => {
+    p.hidden = false
+    p.value = total ? Math.floor((done / total) * 100) : 100
   }
 
   // ---- 受け取る ----
-  const ticketInput = h('input', { class: 'mono', placeholder: '引換券（例: 7K3Q9M-…）', autocomplete: 'off', spellcheck: 'false', 'aria-label': '引換券' })
-  const checkBtn = h('button', { type: 'submit', class: 'primary' }, '確かめる')
-  const recvInfo = h('div', { class: 'box-info' })
+  const ticketInput = h('input', {
+    class: 'mono',
+    placeholder: '例: 7K3Q9M-…（「引換券: …」の行ごと貼ってもよい）',
+    autocomplete: 'off',
+    spellcheck: 'false',
+    'aria-label': '引換券',
+  })
+  const parcelBox = h('div', { class: 'bw-parcel', hidden: '' })
+  const recvStatus = h('div', { class: 'bw-status' })
+  const recvBar = progressBar()
   const recvError = h('div', { class: 'error', role: 'alert' })
-  const recvForm = h('form', { class: 'box-row' }, ticketInput, checkBtn)
-  const receivePanel = h('div', { class: 'box-panel' }, recvForm, recvInfo, recvError)
+  const saveBtn = h('button', { type: 'submit', class: 'primary', disabled: '' }, '保存…')
+  const recvForm = h(
+    'form',
+    { class: 'bw-card' },
+    h('h2', {}, '受け取る'),
+    h('label', { class: 'bw-field' }, h('span', {}, '引換券'), ticketInput),
+    parcelBox,
+    recvBar,
+    recvStatus,
+    recvError,
+    h('div', { class: 'buttons' }, saveBtn),
+  )
 
-  recvForm.addEventListener('submit', (e) => {
-    e.preventDefault()
-    if (busy || !ticketInput.value.trim()) return
+  let parcel: Parcel | null = null
+  let checked = ''
+  /** 引換券が読める形になったら、荷物を確かめる（ファイル名と大きさを出す） */
+  const check = (): void => {
+    const text = extractTicket(ticketInput.value)
+    const t = parseTicket(text)
+    if (!t || text === checked || busy > 0) return
+    checked = text
+    parcel = null
+    saveBtn.disabled = true
+    parcelBox.hidden = true
     recvError.textContent = ''
-    recvInfo.replaceChildren('確かめています…')
-    checkBtn.disabled = true
-    peek(s3, ticketInput.value)
-      .then((parcel) => showParcel(parcel))
+    recvStatus.textContent = '確かめています…'
+    peek(s3, text)
+      .then((p) => {
+        if (checked !== text) return
+        parcel = p
+        const { meta } = p
+        parcelBox.replaceChildren(
+          h('div', { class: 'bw-name' }, meta.name),
+          h('div', { class: 'bw-meta' }, [human(meta.size), meta.from && `送り主: ${meta.from}`, when(meta.at)].filter(Boolean).join('・')),
+        )
+        parcelBox.hidden = false
+        recvStatus.textContent = ''
+        saveBtn.disabled = false
+      })
       .catch((err: unknown) => {
-        recvInfo.replaceChildren()
+        if (checked !== text) return
+        checked = ''
+        recvStatus.textContent = ''
         recvError.textContent = message(err)
       })
-      .finally(() => (checkBtn.disabled = false))
+  }
+  ticketInput.addEventListener('input', () => {
+    if (!parseTicket(extractTicket(ticketInput.value))) {
+      checked = ''
+      parcel = null
+      saveBtn.disabled = true
+      parcelBox.hidden = true
+      recvError.textContent = ''
+      recvStatus.textContent = ''
+      return
+    }
+    check()
+  })
+  recvForm.addEventListener('submit', (e) => {
+    e.preventDefault()
+    const p = parcel
+    if (!p) {
+      check()
+      return
+    }
+    if (busy > 0) return
+    recvError.textContent = ''
+    recvStatus.textContent = '受け取っています…'
+    saveBtn.disabled = true
+    busy++
+    // ファイルの保存先を聞くのは、クリックのすぐ後でないといけない（await より前に呼ぶ）
+    save(win, p.meta.name, (sink) =>
+      receive(
+        s3,
+        p,
+        {
+          write: async (c) => {
+            checkOpen()
+            await sink.write(c)
+          },
+        },
+        (done, total) => setProgress(recvBar, done, total),
+      ),
+    )
+      .then(() => (recvStatus.textContent = `保存しました: ${p.meta.name}`))
+      .catch((err: unknown) => {
+        recvStatus.textContent = ''
+        recvError.textContent = message(err)
+      })
+      .finally(() => {
+        busy--
+        recvBar.hidden = true
+        saveBtn.disabled = false
+      })
   })
 
-  function showParcel(parcel: Parcel): void {
-    const { meta } = parcel
-    const saveBtn = h('button', { type: 'button', class: 'primary' }, '保存')
-    const status = h('div', { class: 'box-status' })
-    const detail = [human(meta.size), meta.from && `送り主: ${meta.from}`, when(meta.at)].filter(Boolean).join('・')
-    recvInfo.replaceChildren(h('div', { class: 'box-file' }, h('strong', {}, meta.name), h('span', {}, detail)), h('div', { class: 'box-row' }, status, saveBtn))
-    saveBtn.addEventListener('click', () => {
-      if (busy) return
-      recvError.textContent = ''
-      saveBtn.disabled = true
-      setBusy(true)
-      const progress = (done: number, total: number): void => {
-        status.textContent = `受け取っています… ${total ? Math.floor((done / total) * 100) : 100}%`
-      }
-      // ファイルの保存先を聞くのは、クリックのすぐ後でないといけない（await より前に呼ぶ）
-      save(meta.name, (sink) => receive(s3, parcel, sink, progress))
-        .then(() => (status.textContent = '保存しました'))
-        .catch((err: unknown) => {
-          status.textContent = ''
-          recvError.textContent = message(err)
-        })
-        .finally(() => {
-          saveBtn.disabled = false
-          setBusy(false)
-        })
-    })
-  }
-
   // ---- 送る ----
-  const fileInput = h('input', { type: 'file', 'aria-label': '送るファイル' })
-  const sendBtn = h('button', { type: 'button', class: 'primary' }, '送る')
-  const sendStatus = h('div', { class: 'box-status' })
-  const sendResult = h('div', { class: 'box-info' })
+  const fileInput = h('input', { type: 'file', class: 'bw-file-input', 'aria-label': '送るファイル' })
+  const dropText = h('span', { class: 'bw-drop-text' }, 'ファイルをここに落とすか、クリックして選ぶ')
+  const drop = h('label', { class: 'bw-drop' }, fileInput, dropText)
+  const sendBar = progressBar()
+  const sendStatus = h('div', { class: 'bw-status' })
+  const sendResult = h('div', { class: 'bw-result', hidden: '' })
   const sendError = h('div', { class: 'error', role: 'alert' })
-  const sendPanel = h('div', { class: 'box-panel' }, h('div', { class: 'box-row' }, fileInput, sendBtn), sendStatus, sendResult, sendError)
+  const sendBtn = h('button', { type: 'button', class: 'primary', disabled: '' }, '送る')
+  const sendCard = h(
+    'section',
+    { class: 'bw-card' },
+    h('h2', {}, '送る'),
+    drop,
+    sendBar,
+    sendStatus,
+    sendResult,
+    sendError,
+    h('div', { class: 'buttons' }, sendBtn),
+  )
+
+  let file: File | null = null
+  /** 送るファイルを決める（送っている途中は変えない） */
+  const choose = (f: File | null | undefined): void => {
+    if (busy > 0) return
+    sendError.textContent = ''
+    sendStatus.textContent = ''
+    setFile(f)
+  }
+  const setFile = (f: File | null | undefined): void => {
+    file = f ?? null
+    fileInput.value = ''
+    sendBtn.disabled = !file
+    drop.classList.toggle('chosen', !!file)
+    dropText.textContent = file ? `${file.name}（${human(file.size)}）` : 'ファイルをここに落とすか、クリックして選ぶ'
+  }
+  fileInput.addEventListener('change', () => choose(fileInput.files?.[0]))
+  drop.addEventListener('dragover', (e) => {
+    e.preventDefault()
+    drop.classList.add('over')
+  })
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'))
+  drop.addEventListener('drop', (e) => {
+    e.preventDefault()
+    drop.classList.remove('over')
+    choose(e.dataTransfer?.files[0])
+  })
 
   sendBtn.addEventListener('click', () => {
-    const file = fileInput.files?.[0]
-    if (busy || !file) return
+    const f = file
+    if (busy > 0 || !f) return
     sendError.textContent = ''
-    sendResult.replaceChildren()
+    sendResult.hidden = true
+    sendStatus.textContent = '送っています…'
     sendBtn.disabled = true
-    setBusy(true)
+    busy++
     const source = {
-      size: file.size,
-      read: async (offset: number, length: number) => new Uint8Array(await file.slice(offset, offset + length).arrayBuffer()),
+      size: f.size,
+      read: async (offset: number, length: number) => {
+        checkOpen()
+        return new Uint8Array(await f.slice(offset, offset + length).arrayBuffer())
+      },
     }
-    send(s3, source, { name: file.name, from: 'ブラウザ' }, (done, total) => {
-      sendStatus.textContent = `送っています… ${total ? Math.floor((done / total) * 100) : 100}%`
-    })
+    send(s3, source, { name: f.name, from: 'ブラウザ' }, (done, total) => setProgress(sendBar, done, total))
       .then((ticket) => {
-        sendStatus.textContent = `送りました: ${file.name}（${human(file.size)}）`
-        const code = h('input', { class: 'mono box-ticket', readonly: '', value: ticket, 'aria-label': '引換券' })
-        const copy = h('button', { type: 'button' }, 'コピー')
-        copy.addEventListener('click', () => {
-          void navigator.clipboard?.writeText(`nagaya-box pickup ${ticket}`).then(() => (copy.textContent = 'コピーしました'))
-        })
-        sendResult.replaceChildren(
-          h('div', { class: 'box-row' }, code, copy),
-          h('div', { class: 'confirm-detail' }, `koya で「nagaya-box pickup ${ticket}」を実行すると受け取れます（コピーはこのコマンドごと）。Claude に頼むときは、この 1 行をそのまま渡してください。`),
-        )
-        code.addEventListener('focus', () => code.select())
+        sendStatus.textContent = `送りました: ${f.name}（${human(f.size)}）`
+        showTicket(ticket)
+        setFile(null)
+        void reload()
       })
       .catch((err: unknown) => {
         sendStatus.textContent = ''
         sendError.textContent = message(err)
+        sendBtn.disabled = false
       })
       .finally(() => {
-        sendBtn.disabled = false
-        setBusy(false)
+        busy--
+        sendBar.hidden = true
       })
   })
 
-  // ---- 一覧 ----
-  const listBody = h('div', { class: 'box-list' })
-  const reloadBtn = h('button', { type: 'button' }, '読み直す')
+  function showTicket(ticket: string): void {
+    const command = `nagaya-box pickup ${ticket}`
+    const code = h('input', { class: 'mono', readonly: '', value: command, 'aria-label': '受け取るコマンド' })
+    code.addEventListener('focus', () => code.select())
+    const copy = h('button', { type: 'button' }, 'コピー')
+    copy.addEventListener('click', () => {
+      void win.navigator.clipboard
+        ?.writeText(command)
+        .then(() => (copy.textContent = 'コピーしました'))
+        .catch(() => code.select())
+    })
+    sendResult.replaceChildren(
+      h('div', { class: 'bw-meta' }, 'koya でこのコマンドを実行すると受け取れます。Claude に頼むときは、この 1 行をそのまま渡してください。'),
+      h('div', { class: 'bw-copy' }, code, copy),
+    )
+    sendResult.hidden = false
+  }
+
+  // ---- 置いてある荷物 ----
+  const listBody = h('div', { class: 'bw-list' })
   const listError = h('div', { class: 'error', role: 'alert' })
-  const listPanel = h('div', { class: 'box-panel' }, h('div', { class: 'box-row box-list-head' }, h('span', { class: 'confirm-detail' }, 'ファイル名は暗号化してあるので、ここには出ません（引換券で受け取ると分かります）。'), reloadBtn), listBody, listError)
+  const reloadBtn = h('button', { type: 'button' }, '読み直す')
+  const listCard = h(
+    'section',
+    { class: 'bw-card' },
+    h('h2', {}, '置いてある荷物'),
+    h('div', { class: 'bw-meta' }, '中身とファイル名・送り主は暗号化してあるので、ここには出ません（引換券で受け取ると分かります）。'),
+    listBody,
+    listError,
+    h('div', { class: 'buttons' }, reloadBtn),
+  )
 
   async function reload(): Promise<void> {
     listError.textContent = ''
-    listBody.replaceChildren('読んでいます…')
+    reloadBtn.disabled = true
     try {
       const entries = await listBox(s3)
       if (entries.length === 0) {
-        listBody.replaceChildren(h('div', { class: 'confirm-detail' }, '荷物はありません'))
+        listBody.replaceChildren(h('div', { class: 'bw-empty' }, '荷物はありません'))
         return
       }
       listBody.replaceChildren(
         ...entries.map((e) => {
-          const del = h('button', { type: 'button', class: 'danger' }, '消す')
+          const del = h('button', { type: 'button', class: 'bw-del', title: '消す' }, '消す')
           del.addEventListener('click', () => {
-            void confirmDialog(`受け取り番号 ${e.number} を消しますか？`, '消すと、引換券を持っていても受け取れなくなります。', '消す').then((ok) => {
+            void confirmDialog(`受け取り番号 ${e.number} を消しますか？`, '消すと、引換券を持っていても受け取れなくなります。', '消す', doc).then((ok) => {
               if (!ok) return
               del.disabled = true
               removeParcel(s3, e.number)
@@ -206,56 +368,41 @@ export function showBox(s3: S3Client): void {
           })
           // 暗号文の大きさから、だいたいの中身の大きさを出す
           const size = e.size === null ? '送っている途中' : `約 ${human(approxPlain(e.size))}`
-          return h('div', { class: 'box-item' }, h('span', { class: 'mono' }, e.number), h('span', {}, size), h('span', {}, when(e.at)), del)
+          return h('div', { class: 'bw-item' }, h('span', { class: 'mono' }, e.number), h('span', {}, size), h('span', {}, when(e.at)), del)
         }),
       )
     } catch (err) {
       listBody.replaceChildren()
       listError.textContent = message(err)
+    } finally {
+      reloadBtn.disabled = false
     }
   }
   reloadBtn.addEventListener('click', () => void reload())
 
-  // ---- タブ ----
-  const entries: [string, HTMLElement, (() => void)?][] = [
-    ['受け取る', receivePanel, () => ticketInput.focus()],
-    ['送る', sendPanel],
-    ['一覧', listPanel, () => void reload()],
-  ]
-  const buttons = entries.map(([label, panel, onShow], i) => {
-    const b = h('button', { type: 'button', role: 'tab', class: 'box-tab' }, label)
-    b.addEventListener('click', () => select(i))
-    panels.append(panel)
-    return { b, panel, onShow }
-  })
-  tabs.append(...buttons.map((x) => x.b))
-  function select(i: number): void {
-    buttons.forEach((x, j) => {
-      x.b.classList.toggle('active', i === j)
-      x.b.setAttribute('aria-selected', String(i === j))
-      x.panel.hidden = i !== j
-    })
-    buttons[i].onShow?.()
-  }
-  document.body.append(overlay)
-  select(0)
-}
-
-/** 暗号文の大きさから、中身のだいたいの大きさ（塊ごとの検査の値を引く） */
-function approxPlain(sealed: number): number {
-  let plain = sealed
-  while (plain > 0 && sealedSize(plain) > sealed) plain -= 16
-  return Math.max(0, plain)
+  doc.body.append(
+    h(
+      'main',
+      { class: 'bw' },
+      h('header', { class: 'bw-head' }, h('h1', {}, '宅配ボックス'), h('p', {}, 'koya とファイルをやり取りします。荷物は暗号化して置き、1 日で消えます。')),
+      recvForm,
+      sendCard,
+      listCard,
+    ),
+  )
+  listBody.replaceChildren(h('div', { class: 'bw-empty' }, '読んでいます…'))
+  void reload()
+  ticketInput.focus()
 }
 
 /**
  * 受け取ったものを保存する。File System Access API（Chrome・Edge）が使えれば、書きながら保存する（メモリをほとんど使わない）。
  * 使えなければ、メモリに全部を持ってからダウンロードさせる
  */
-async function save(name: string, run: (sink: Sink) => Promise<void>): Promise<void> {
-  const picker = (window as unknown as SaveFilePicker).showSaveFilePicker
+async function save(win: Window, name: string, run: (sink: Sink) => Promise<void>): Promise<void> {
+  const picker = (win as unknown as SaveFilePicker).showSaveFilePicker
   if (picker) {
-    const handle = await picker({ suggestedName: name })
+    const handle = await picker.call(win, { suggestedName: name })
     const w = await handle.createWritable()
     try {
       await run({ write: (c) => w.write(c) })
@@ -273,8 +420,10 @@ async function save(name: string, run: (sink: Sink) => Promise<void>): Promise<v
     },
   })
   const url = URL.createObjectURL(new Blob(parts))
-  const a = h('a', { href: url, download: name })
-  document.body.append(a)
+  const a = win.document.createElement('a')
+  a.href = url
+  a.download = name
+  win.document.body.append(a)
   a.click()
   a.remove()
   setTimeout(() => URL.revokeObjectURL(url), 60_000)

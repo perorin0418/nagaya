@@ -6,6 +6,7 @@ import {
   CHUNK_SIZE,
   chunkCount,
   chunkRange,
+  extractTicket,
   formatTicket,
   fromBase32,
   newTicket,
@@ -40,6 +41,14 @@ describe('Base32 と引換券', () => {
     expect(back.secret).toEqual(t.secret)
     expect(parseTicket(text.slice(0, -1))).toBeNull()
     expect(parseTicket('UUUUUU-' + text.slice(7))).toBeNull()
+  })
+
+  it('端末の行やコマンドごと貼られても、引換券の部分を取り出す', () => {
+    const text = formatTicket(newTicket())
+    expect(extractTicket(`引換券: ${text}`)).toBe(text)
+    expect(extractTicket(`nagaya-box pickup ${text}\n`)).toBe(text)
+    expect(parseTicket(extractTicket(`  ${text.toLowerCase()} `))).not.toBeNull()
+    expect(extractTicket('abc')).toBe('abc')
   })
 
   it('ファイル名からパスや制御文字を除く', () => {

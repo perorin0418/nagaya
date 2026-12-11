@@ -181,6 +181,8 @@ export interface NagayaApi {
   onLayoutChanged(cb: (layout: Layout) => void): () => void
   /** ≡ のメニュー（PC 版のメニューバーの代わり）を出す */
   showAppMenu(): void
+  /** 宅配ボックスの窓を出す（サイトに宅配ボックスがないとき・PC 版では無い） */
+  openBox?: () => void
   /** サイドバーに出す PC（中継機）の一覧 */
   pcs(): PcView[]
   onPcsChanged(cb: (pcs: PcView[]) => void): () => void

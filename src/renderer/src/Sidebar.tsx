@@ -49,6 +49,8 @@ interface Props {
   /** ボードを出しているか */
   board: boolean
   onToggleBoard(): void
+  /** 宅配ボックスの窓を出す（ブラウザ版で、サイトに宅配ボックスがあるときだけ） */
+  onOpenBox?: () => void
 }
 
 /** ドロップ先の目印（どの行の上・下か） */
@@ -176,6 +178,20 @@ export function Sidebar(p: Props) {
           <span>ボード</span>
           <kbd>Ctrl+Shift+K</kbd>
         </button>
+        {p.onOpenBox ? (
+          <button className="nav-item" onClick={p.onOpenBox} title="koya とファイルをやり取りする（別の窓で開く）">
+            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
+              <path
+                d="M2.5 5.5 8 2.5l5.5 3v6L8 14.5l-5.5-3z M2.5 5.5 8 8.5l5.5-3 M8 8.5v6"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.3"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <span>宅配ボックス</span>
+          </button>
+        ) : null}
         <button className="nav-item" onClick={p.onNewSession}>
           <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
             <path d="M8 3v10 M3 8h10" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />

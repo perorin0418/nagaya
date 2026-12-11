@@ -105,6 +105,15 @@ export function parseTicket(s: string): Ticket | null {
   return secret ? { number, secret } : null
 }
 
+/**
+ * 貼られた文字から引換券の部分を取り出す（見つからなければそのまま返す）。
+ * 端末の「引換券: XXXXXX-…」の行や「nagaya-box pickup XXXXXX-…」のコマンドごと貼られても読めるように
+ */
+export function extractTicket(text: string): string {
+  const m = /[0-9A-Za-z]{6}-[0-9A-Za-z]{26}/.exec(text)
+  return m ? m[0] : text
+}
+
 // ---- 鍵 ----
 
 const enc = new TextEncoder()
