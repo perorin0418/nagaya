@@ -1,0 +1,12 @@
+{
+  "name": "nagaya",
+  "owner": { "name": "perorin0418" },
+  "description": "nagaya と一緒に使う Claude Code のプラグイン",
+  "plugins": [
+    {
+      "name": "nagaya-box",
+      "source": "./plugins/nagaya-box",
+      "description": "nagaya の宅配ボックス（nagaya-box）で、koya とブラウザのあいだでファイルをやり取りする使い方を Claude に教えるスキル"
+    }
+  ]
+}
