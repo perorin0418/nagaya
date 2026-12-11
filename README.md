@@ -269,6 +269,22 @@ AWS に自前のサーバーは置かない。PC からの通信は外向きの 
   - 暗号化しないもの: ロビーの名乗り（PC の ID・名前・版・ソルト・合言葉の確かめの値）と、メッセージの時刻・大きさ
   - 合言葉の強さが、そのまま守りの強さになる（AWS の側で暗号文を集められると、手元で総当たりを試されるため。鍵を作る計算を重くして遅らせてはいる）
 
+### 宅配ボックス（koya とファイルをやり取りする）
+
+koya の中で作ったファイル（テスト用のバイナリなど）をブラウザで受け取り、ブラウザから koya へファイルを渡す。
+ファイルは koya とブラウザが S3 に直接上げ下ろしし、中継機は通らない。設計は [docs/takuhai-box.md](docs/takuhai-box.md)。
+
+- **準備（最初に 1 回）**: `infra/deploy.sh` のあと、`infra/box-setup.sh` で koya 用の設定の 1 行を出し、koya を動かすホストごとに koya の設定に入れる（[infra/README.md](infra/README.md)）。
+  koya はコンテナに、コマンド `nagaya-box` と、設定（環境変数 `NAGAYA_BOX`）を渡す
+- **koya → ブラウザ**: Claude に「`nagaya-box drop test.bin` で送って」と頼む。コマンドが出した **引換券**（`7K3Q9M-` に続けて 26 文字）を Claude が伝えるので、
+  ブラウザの ≡ →「宅配ボックス…」→「受け取る」に貼って「確かめる」→「保存」
+- **ブラウザ → koya**: 「宅配ボックス…」→「送る」でファイルを選ぶ。出てきた `nagaya-box pickup <引換券>` を Claude に渡して、実行してもらう
+- 荷物は送る側がファイルごとに作る乱数（引換券の後ろ 26 文字）で暗号化する。S3 には暗号文だけを置き、引換券を知らない人（ほかの koya・AWS）には読めない
+- 荷物は 1 日で消える。「宅配ボックス…」→「一覧」から消すこともできる（ファイル名は暗号化してあるので、一覧には受け取り番号・大きさ・日時だけが出る）
+- 保存は、PC の Chrome・Edge ならダウンロードしながら書き出す。ほかのブラウザ（Firefox・iPhone の Safari など）は、メモリに全部を持ってから保存するので、大きいファイルは失敗することがある
+- 引換券は Claude の会話を通るので、Claude の API にも送られる（ファイルの中身は送られない）
+- ローカル接続（LAN）で開いた画面では使えない（Cognito にログインしないため）
+
 ### ローカル接続（LAN）
 
 回線が遅いときなど、インターネット（AWS）を通すと使い物にならない場合のために、同じ LAN のブラウザ（PC・スマホ）から
@@ -419,7 +435,7 @@ src/
                 server.ts: https の待ち受けと画面の配信、access.ts: これらと中継機をまとめる）
     control/    操作の窓口（同じ PC のプログラムから操作する。protocol.ts: 通り道と合い言葉の確かめ合い、
                 server.ts: 待ち受け、api.ts: 呼べる機能、resolve.ts: 名前でのセッション・タブの指定とキー）
-  cli/        1 つの実行ファイルにするもの（service.ts: nagaya-service の入り口、cli.ts: nagaya-cli の入り口、
+  cli/        1 つの実行ファイルにするもの（service.ts: nagaya-service の入り口、cli.ts: nagaya-cli の入り口、box.ts: nagaya-box の入り口、
               ctl.ts・ctl-client.ts: 操作のコマンドと窓口につなぐ側、native.ts: 実行ファイルに埋め込んだ部品の取り出し）
   preload/    設定の窓に公開する API（window.nagayaSettings）
   renderer/   React の画面（ブラウザ版で使う）
@@ -431,6 +447,8 @@ src/
   shared/
     remote/     リモートの共通部分（protocol.ts: メッセージの形、appsync.ts: AppSync Events の接続、
                 cognito.ts: ログイン、outbox.ts: まとめて送る、local.ts: ローカル接続の WebSocket の上の決めごと）
+    box/        宅配ボックス（crypto.ts: 引換券と暗号化、aws.ts: ID プール・署名・S3、transfer.ts: 送る・受け取る、
+                config.ts: koya 用の設定の 1 行）
     detect.ts   判定ロジック（純粋な関数。UI・Electron に依存しない）
     layout.ts   サイドバーの並び替え（純粋な関数）
     dashboard.ts  ダッシュボードの選択肢の読み取り・絞り込み（純粋な関数）

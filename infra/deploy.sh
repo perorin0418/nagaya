@@ -35,6 +35,7 @@ echo "== スタック $STACK を作る・更新します（初回は数分かか
 "${aws[@]}" cloudformation deploy \
   --template-file infra/template.yaml \
   --stack-name "$STACK" \
+  --capabilities CAPABILITY_IAM \
   --no-fail-on-empty-changeset
 
 out() {
@@ -48,6 +49,8 @@ POOL="$(out UserPoolId)"
 CLIENT="$(out UserPoolClientId)"
 HTTP_HOST="$(out EventHttpHost)"
 RT_HOST="$(out EventRealtimeHost)"
+IDENTITY_POOL="$(out IdentityPoolId)"
+BOX_BUCKET="$(out BoxBucketName)"
 
 echo "== ブラウザ用の画面をビルドします"
 npm run build:web
@@ -57,7 +60,8 @@ cat > dist-web/config.json <<JSON
   "userPoolId": "$POOL",
   "clientId": "$CLIENT",
   "httpHost": "$HTTP_HOST",
-  "realtimeHost": "$RT_HOST"
+  "realtimeHost": "$RT_HOST",
+  "box": { "identityPoolId": "$IDENTITY_POOL", "bucket": "$BOX_BUCKET" }
 }
 JSON
 
@@ -82,4 +86,6 @@ cat <<MSG
   1. ユーザーを作る: infra/add-user.sh --profile $PROFILE --region $REGION --stack $STACK <ユーザー名>
   2. ブラウザでサイトを開いてログインし、新しいパスワードを決める
   3. PC の nagaya でタスクトレイの「リモート接続の設定…」に、サイトの URL・ユーザー名・パスワードを入れる
+  4. 宅配ボックスを koya から使うなら: infra/box-setup.sh --profile $PROFILE --region $REGION --stack $STACK
+     （koya 用の設定の 1 行が出る。最初の 1 回と、作り直すときだけ）
 MSG

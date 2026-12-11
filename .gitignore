@@ -7,5 +7,6 @@ dist-web/
 dist-test2/
 dist-service/
 dist-cli/
+dist-box/
 dist-linux/
 build/native/

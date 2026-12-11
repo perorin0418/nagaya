@@ -406,3 +406,85 @@
     grid-template-columns: 150px minmax(0, 1fr) !important;
   }
 }
+
+/* ---- 宅配ボックス ---- */
+.box-dialog {
+  width: min(600px, calc(100vw - 32px));
+}
+.box-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--border);
+}
+.box-tab {
+  font: inherit;
+  color: var(--text2);
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.box-tab.active {
+  color: var(--text);
+  border-bottom-color: currentColor;
+}
+.box-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 120px;
+}
+.box-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.box-row > input:not([type='file']) {
+  flex: 1 1 240px;
+}
+.box-row > input[type='file'] {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+.box-info {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.box-file {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.box-file span,
+.box-status {
+  color: var(--text2);
+  font-size: 13px;
+}
+.box-status {
+  flex: 1;
+}
+.box-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 40vh;
+  overflow: auto;
+}
+.box-list-head {
+  justify-content: space-between;
+}
+.box-item {
+  display: grid;
+  grid-template-columns: 7em 1fr auto auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.box-item .mono,
+.box-ticket {
+  font-family: var(--mono);
+}
