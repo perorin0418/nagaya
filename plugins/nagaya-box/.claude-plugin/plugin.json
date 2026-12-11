@@ -1,0 +1,10 @@
+{
+  "name": "nagaya-box",
+  "version": "1.0.0",
+  "description": "nagaya の宅配ボックス（nagaya-box）で、koya とブラウザのあいだでファイルをやり取りする使い方を Claude に教えるスキル",
+  "author": { "name": "perorin0418" },
+  "homepage": "https://github.com/perorin0418/nagaya",
+  "repository": "https://github.com/perorin0418/nagaya",
+  "license": "MIT",
+  "keywords": ["nagaya", "koya", "file-transfer"]
+}

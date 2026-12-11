@@ -285,6 +285,20 @@ koya の中で作ったファイル（テスト用のバイナリなど）をブ
 - 引換券は Claude の会話を通るので、Claude の API にも送られる（ファイルの中身は送られない）
 - ローカル接続（LAN）で開いた画面では使えない（Cognito にログインしないため）
 
+#### Claude に使い方を教える（プラグイン）
+
+このリポジトリは Claude Code のプラグインのマーケットプレイス（プラグインの一覧）を兼ねている。
+koya の中の Claude Code に、プラグイン `nagaya-box`（スキル `takuhai-box`）を入れると、「宅配ボックスで送って」「この引換券で受け取って」と頼むだけで、
+Claude が `nagaya-box drop`・`pickup` を実行し、引換券を写し間違えずに伝え、エラーのときの対処を案内する。
+
+```
+/plugin marketplace add perorin0418/nagaya
+/plugin install nagaya-box@nagaya
+```
+
+シェルからなら `claude plugin marketplace add perorin0418/nagaya` と `claude plugin install nagaya-box@nagaya`。
+中身は [plugins/nagaya-box/skills/takuhai-box/SKILL.md](plugins/nagaya-box/skills/takuhai-box/SKILL.md)。
+
 ### ローカル接続（LAN）
 
 回線が遅いときなど、インターネット（AWS）を通すと使い物にならない場合のために、同じ LAN のブラウザ（PC・スマホ）から
