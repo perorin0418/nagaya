@@ -30,6 +30,9 @@ const tab = (id: string) => ({ id, name: '', host: '', command: '', cwd: '', age
 const IT = 1000
 const PASS = 'correct horse battery staple'
 
+/** 中継機の時計を進める分（知らせが途絶えたことにするため） */
+let clockSkew = 0
+
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
 async function until(f: () => boolean, ms = 3000): Promise<void> {
   const t = Date.now()
@@ -40,7 +43,21 @@ async function until(f: () => boolean, ms = 3000): Promise<void> {
 }
 
 /** PC 役（中継機）。合言葉で暗号化してつなぐ。セッション一覧を持ち、呼ばれた機能を記録する */
-async function pc(broker: FakeBroker, pcId: string, name: string, layout: Layout, pass = PASS) {
+/**
+ * 主導権を知らない古い PC のふりをする（claim を受け取らず、ctl を送らない）
+ */
+function asOldPc(client: PubSub): PubSub {
+  const kind = (e: unknown): unknown => {
+    const v = typeof e === 'string' ? (JSON.parse(e) as unknown) : e
+    return typeof v === 'object' && v !== null ? (v as { t?: unknown }).t : undefined
+  }
+  return {
+    subscribe: (channel, h) => client.subscribe(channel, (e) => kind(e) !== 'claim' && h(e)),
+    publish: (channel, events) => client.publish(channel, events.filter((e) => kind(e) !== 'ctl')),
+  }
+}
+
+async function pc(broker: FakeBroker, pcId: string, name: string, layout: Layout, pass = PASS, old = false) {
   const salt = newSalt()
   const key = await deriveKey(pass, salt, IT)
   const check = await makeCheck(key, pcId)
@@ -50,7 +67,7 @@ async function pc(broker: FakeBroker, pcId: string, name: string, layout: Layout
     pcId,
     pcName: name,
     version: '0.8.0',
-    client: securePubSub(broker.client(), key, { secure: isPcChannel }),
+    client: (old ? asOldPc : (c: PubSub) => c)(securePubSub(broker.client(), key, { secure: isPcChannel })),
     lobbyExtra: { salt, check },
     host: {
       layout: () => layout,
@@ -68,17 +85,18 @@ async function pc(broker: FakeBroker, pcId: string, name: string, layout: Layout
       },
     },
     outbox: { batchMs: 1, maxPerSecond: 1000 },
+    now: () => Date.now() + clockSkew,
   })
   relay.start()
   return { relay, calls, inputs, salt }
 }
 
-async function setup(passB = PASS) {
+async function setup(passB = PASS, oldA = false) {
   const broker = new FakeBroker()
   const a = await pc(broker, 'pc-aaaa', 'PC A', {
     groups: [{ id: 'ga', name: 'G', collapsed: false }],
     sessions: [{ id: 'sa', name: 'auth', groupId: 'ga', tabs: [tab('ta')], splits: [] }],
-  })
+  }, PASS, oldA)
   const b = await pc(broker, 'pc-bbbb', 'PC B', { groups: [], sessions: [{ id: 'sb', name: 'docs', groupId: null, tabs: [tab('tb')], splits: [] }] }, passB)
   const multi = new MultiPc(broker.client(), 'b-1', memoryKeyStore(), IT)
   const changed = vi.fn()
@@ -188,5 +206,67 @@ describe('MultiPc（すべての PC を束ねる）', () => {
       ['PC B', false],
     ])
     expect(t.multi.layout().sessions.map((s) => s.id)).toEqual(['sa'])
+  })
+
+  it('最初のブラウザが主導権を取り、後から来たブラウザはロックされる。ボタンで取り替えられる', async () => {
+    const t = await setup()
+    await ready(t)
+    await until(() => t.a.relay.controllerId === 'b-1' && t.b.relay.controllerId === 'b-1')
+    expect(t.multi.controlState()).toBe('free')
+
+    // 2 つ目のブラウザ（同じ 2 台の PC につなぐ）
+    const other = new MultiPc(t.broker.client(), 'b-2', memoryKeyStore(), IT)
+    const control = vi.fn()
+    other.on({ control })
+    other.start()
+    other.onConnected()
+    await until(() => other.lockedPcs().length === 2)
+    await other.unlock(PASS)
+    await until(() => other.controlState() === 'other')
+    // ロックされているあいだは、入力を送らない
+    other.input('ta', 'x')
+    await wait(50)
+    expect(t.a.inputs).toEqual([])
+
+    other.claimAll()
+    await until(() => other.controlState() === 'free' && t.multi.controlState() === 'other')
+    expect([t.a.relay.controllerId, t.b.relay.controllerId]).toEqual(['b-2', 'b-2'])
+    other.input('ta', 'y')
+    t.multi.input('ta', 'z')
+    await until(() => t.a.inputs.length > 0)
+    await wait(50)
+    expect(t.a.inputs).toEqual([['ta', 'y']])
+  })
+
+  it('つないでいる PC のうち 1 台でも、ほかのブラウザが主導権を持っていればロックする', async () => {
+    const t = await setup()
+    await ready(t)
+    await until(() => t.b.relay.controllerId === 'b-1')
+    // PC B だけで、ほかのブラウザが主導権を取る
+    t.b.relay.handleUp({ t: 'claim', c: 'b-9' })
+    await until(() => t.multi.controlState() === 'other')
+    expect(t.a.relay.controllerId).toBe('b-1')
+    // 主導権を持っていたブラウザがいなくなって「なし」になっても、自分からは取らない（ボタンを待つ）
+    clockSkew = 200_000
+    t.b.relay.expireLeases()
+    clockSkew = 0
+    expect(t.b.relay.controllerId).toBeNull()
+    await until(() => t.multi.controlState() === 'none')
+    await wait(50)
+    expect(t.b.relay.controllerId).toBeNull()
+    t.multi.claimAll()
+    await until(() => t.multi.controlState() === 'free')
+    await until(() => t.b.relay.controllerId === 'b-1')
+  })
+
+  it('主導権を知らない古い PC は、ロックの理由にしない（今までどおり操作できる）', async () => {
+    const t = await setup(PASS, true)
+    await ready(t)
+    await until(() => t.b.relay.controllerId === 'b-1')
+    expect(t.a.relay.controllerId).toBeNull()
+    expect(t.multi.controlState()).toBe('free')
+    t.multi.input('ta', 'x')
+    await until(() => t.a.inputs.length > 0)
+    expect(t.a.inputs).toEqual([['ta', 'x']])
   })
 })

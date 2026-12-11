@@ -4,6 +4,7 @@
  * - ブラウザが見ているタブだけ、画面と出力を送る（見られていないタブは状態だけ）
  * - ブラウザのキー入力を、送られた順（連番の順）に端末へ渡す
  * - ブラウザからの機能の呼び出し（セッションの作成など）を行い、結果を返す
+ * - 操作できるブラウザ（主導権を持つブラウザ）を 1 つだけにする。ほかのブラウザは見るだけ
  *
  * Electron に依存しない（テストできるように）。
  */
@@ -77,6 +78,13 @@ const ACK_DELAY_MS = 20
 const MARK_DELAY_MS = 1500
 /** 機能の呼び出しの結果を覚えておく時間（ブラウザが同じ呼び出しを送り直したとき、二度実行しないように） */
 const RPC_MEMORY_MS = 2 * 60_000
+/**
+ * 主導権を持たないブラウザからも受け付ける機能（読むだけのもの）。
+ * ほかは状態を変えるので、主導権を持つブラウザからだけ受け付ける
+ */
+const READ_ONLY_RPCS = new Set(['info', 'getLayout', 'explain', 'getRules', 'reloadRules', 'getSettings', 'updateStatus'])
+/** 主導権を持たないブラウザからの、状態を変える機能の呼び出しを断るときの理由 */
+export const NOT_CONTROLLER_ERROR = 'ほかの場所で操作しています（主導権を取ると操作できます）'
 
 type Queued = OutputMessage | SizeMessage | object
 
@@ -110,6 +118,9 @@ export class RemoteRelay {
   private markTimers = new Map<string, ReturnType<typeof setTimeout>>()
   /** 受けた機能の呼び出し（キーはブラウザと呼び出しの ID。結果が出るまでは null） */
   private rpcs = new Map<string, { at: number; result: object | null }>()
+  /** 主導権を持つブラウザ（いなければ null）と、そのブラウザから最後に知らせがあった時刻 */
+  private controller: string | null = null
+  private controllerAt = 0
 
   constructor(private readonly deps: RelayDeps) {
     this.now = deps.now ?? Date.now
@@ -154,9 +165,15 @@ export class RemoteRelay {
     this.markTimers.clear()
     this.down.clear()
     this.watchers.clear()
+    this.controller = null
     this.gens.clear()
     this.notifyWatching()
     return this.deps.client.publish(LOBBY_CHANNEL, [{ t: 'pc-off', pcId: this.deps.pcId }]).catch(() => undefined)
+  }
+
+  /** 主導権を持つブラウザの ID（いなければ null） */
+  get controllerId(): string | null {
+    return this.controller
   }
 
   /** 見られているタブ */
@@ -246,6 +263,7 @@ export class RemoteRelay {
 
   /** ブラウザからのメッセージ（テストからも呼ぶ） */
   handleUp(m: UpMessage): void {
+    if (m.c === this.controller) this.controllerAt = this.now()
     switch (m.t) {
       case 'hello':
         this.sendAll()
@@ -257,12 +275,33 @@ export class RemoteRelay {
         this.input(m.c, m.s, m.tab, m.d)
         break
       case 'size':
-        if (this.watchers.get(m.c)?.tabs.has(m.tab)) this.deps.host.resize(m.tab, m.cols, m.rows)
+        if (this.mayOperate(m.c) && this.watchers.get(m.c)?.tabs.has(m.tab)) this.deps.host.resize(m.tab, m.cols, m.rows)
         break
       case 'rpc':
         void this.rpc(m.c, m.id, m.m, m.a)
         break
+      case 'claim':
+        this.setController(m.c)
+        break
     }
+  }
+
+  /** このブラウザが操作してよいか（主導権を持つブラウザがいないあいだは、どのブラウザも操作できる） */
+  private mayOperate(c: string): boolean {
+    return this.controller === null || this.controller === c
+  }
+
+  /** 主導権を持つブラウザを替えて、すべてのブラウザに知らせる */
+  private setController(c: string | null): void {
+    this.controllerAt = this.now()
+    if (this.controller === c) {
+      // 変わらなくても知らせ直す（取りこぼしたブラウザのため）
+      this.down.push({ t: 'ctl', c })
+      return
+    }
+    this.controller = c
+    this.deps.log?.(c ? `主導権: ${c}` : '主導権: なし')
+    this.down.push({ t: 'ctl', c })
   }
 
   private watch(c: string, tabs: string[], resync: string[]): void {
@@ -326,7 +365,8 @@ export class RemoteRelay {
     for (let m = q.held.get(q.next); m; m = q.held.get(q.next)) {
       q.held.delete(q.next)
       q.next++
-      if (tabs.has(m.tab)) this.deps.host.input(m.tab, m.d)
+      // 主導権を持たないブラウザの入力は、受け取ったことにして捨てる（送り直しが続かないように）
+      if (tabs.has(m.tab) && this.mayOperate(c)) this.deps.host.input(m.tab, m.d)
     }
     if (q.held.size === 0 && q.timer) {
       clearTimeout(q.timer)
@@ -356,6 +396,12 @@ export class RemoteRelay {
     this.rpcs.set(key, memo)
     for (const [k, v] of this.rpcs) if (this.now() - v.at > RPC_MEMORY_MS) this.rpcs.delete(k)
     let msg: object
+    if (!READ_ONLY_RPCS.has(method) && !this.mayOperate(c)) {
+      msg = { t: 'rpc-r', c, id, ok: false, e: NOT_CONTROLLER_ERROR }
+      memo.result = msg
+      this.down.push(msg)
+      return
+    }
     try {
       const r = await this.deps.host.rpc(method, args)
       msg = { t: 'rpc-r', c, id, ok: true, r: r ?? null }
@@ -377,6 +423,8 @@ export class RemoteRelay {
         this.inputs.delete(c)
       }
     }
+    // 主導権を持つブラウザから知らせが途絶えたら、主導権を手放させる（ほかのブラウザが取れるように）
+    if (this.controller !== null && this.controllerAt < limit) this.setController(null)
     this.forgetUnwatched()
     this.notifyWatching()
   }
@@ -399,6 +447,7 @@ export class RemoteRelay {
     this.down.push({ t: 'layout', layout })
     const list = layout.sessions.flatMap((s) => s.tabs.map((t) => this.deps.host.tabStatus(t.id)))
     this.down.push({ t: 'tabs', list })
+    this.down.push({ t: 'ctl', c: this.controller })
   }
 
   private merge(prev: Queued, next: Queued): Queued | null {

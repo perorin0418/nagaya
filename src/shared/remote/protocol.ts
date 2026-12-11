@@ -43,7 +43,12 @@ export const MAX_EVENTS_PER_PUBLISH = 5
 /** ブラウザが見ていることを伝え直す間隔。PC はこの 3 倍のあいだ伝え直しがなければ、見るのをやめたとみなす */
 export const WATCH_LEASE_MS = 30_000
 
-/** メッセージの形の版。PC とブラウザで違えば、ブラウザが知らせる（3: 暗号化した） */
+/**
+ * メッセージの形の版。PC とブラウザで違えば、ブラウザが知らせる（3: 暗号化した）。
+ * 古い側が読み捨てても困らない追加（知らない種類のメッセージ）では上げない。上げると、配置済みのブラウザ版が
+ * 完全一致で確かめているため、新しい PC につなげなくなる。
+ * 例: 主導権（claim・ctl）。古い PC は ctl を送らないので、ブラウザはロックせず今までどおり動く
+ */
 export const PROTOCOL_VERSION = 3
 
 // ---- ロビー ----
@@ -117,7 +122,13 @@ export interface RpcMessage {
   a: unknown[]
 }
 
-export type UpMessage = HelloMessage | WatchMessage | InputMessage | SizeRequestMessage | RpcMessage
+/** このブラウザを、操作できるブラウザにしてほしい（主導権を取る） */
+export interface ClaimMessage {
+  t: 'claim'
+  c: string
+}
+
+export type UpMessage = HelloMessage | WatchMessage | InputMessage | SizeRequestMessage | RpcMessage | ClaimMessage
 
 // ---- PC → ブラウザ ----
 
@@ -209,6 +220,15 @@ export interface MarkMessage {
   s: number
 }
 
+/**
+ * 操作できるブラウザ（主導権を持つブラウザ）が変わった。c は持っているブラウザの ID（いなければ null）。
+ * それ以外のブラウザからのキー入力・大きさの求め・状態を変える機能の呼び出しは、PC が受け付けない
+ */
+export interface ControlMessage {
+  t: 'ctl'
+  c: string | null
+}
+
 /** PC からの知らせ（ルール・設定が変わった、端末の中のアプリがクリップボードに書いた） */
 export interface EventMessage {
   t: 'ev'
@@ -227,6 +247,7 @@ export type DownMessage =
   | AckMessage
   | MarkMessage
   | EventMessage
+  | ControlMessage
 
 // ---- 受け取ったものの確かめ ----
 
@@ -278,6 +299,8 @@ export function asUpMessage(v: unknown): UpMessage | null {
       return isStr(v.tab) && isSize(v.cols) && isSize(v.rows) ? { t: 'size', c, tab: v.tab, cols: v.cols, rows: v.rows } : null
     case 'rpc':
       return isStr(v.id) && isStr(v.m) ? { t: 'rpc', c, id: v.id, m: v.m, a: Array.isArray(v.a) ? v.a : [] } : null
+    case 'claim':
+      return { t: 'claim', c }
     default:
       return null
   }
@@ -342,6 +365,8 @@ export function asDownMessage(v: unknown): DownMessage | null {
       return v.name === 'rules' || v.name === 'settings' || v.name === 'clipboard' || v.name === 'notice'
         ? { t: 'ev', name: v.name, d: v.d }
         : null
+    case 'ctl':
+      return v.c === null || isStr(v.c) ? { t: 'ctl', c: v.c } : null
     default:
       return null
   }

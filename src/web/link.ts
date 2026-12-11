@@ -59,6 +59,9 @@ const INPUT_BATCH_MS = 40
 const PC_TIMEOUT_MS = 3 * 60_000
 /** キー入力の受け取りの知らせ（ack）がこれだけ来なければ、送り直す（AppSync Events はまれに配信を取りこぼす） */
 const INPUT_RESEND_MS = 800
+/** 主導権を取ったと知らせが来なければ、送り直す間隔と、あきらめるまでの時間 */
+const CLAIM_RESEND_MS = 2000
+const CLAIM_GIVE_UP_MS = 10_000
 
 /** PC の一覧（ロビー） */
 export class Lobby {
@@ -141,6 +144,8 @@ export interface PcLinkEvents {
   status?(s: TabStatus): void
   stream?(tab: string, actions: StreamAction[]): void
   event?(name: 'rules' | 'settings' | 'clipboard' | 'notice', d: unknown): void
+  /** 主導権を持つブラウザが分かった・変わった */
+  control?(c: string | null): void
 }
 
 /** 選んだ PC とのやり取り */
@@ -162,6 +167,10 @@ export class PcLink {
   /** 受け取りの知らせがまだ来ていないキー入力（連番 → 送ったもの・送った時刻） */
   private unacked = new Map<number, { ev: object; at: number }>()
   private listeners: PcLinkEvents[] = []
+  /** 主導権を持つブラウザ（undefined はまだ知らない、null は誰も持っていない） */
+  private ctl: string | null | undefined = undefined
+  /** 主導権を求めて、まだ取れたと知らせが来ていない（求めた時刻・最後に送った時刻） */
+  private claiming: { since: number; sent: number } | null = null
 
   constructor(
     private readonly client: PubSub,
@@ -184,6 +193,7 @@ export class PcLink {
     this.timers.push(setInterval(() => this.send({ t: 'hello', c: this.clientId }), HELLO_INTERVAL_MS))
     this.timers.push(setInterval(() => this.checkStall(), 1000))
     this.timers.push(setInterval(() => this.resendInput(), 300))
+    this.timers.push(setInterval(() => this.resendClaim(), 500))
   }
 
   stop(): void {
@@ -349,6 +359,47 @@ export class PcLink {
     this.sizes.delete(tab)
   }
 
+  // ---- 主導権 ----
+
+  /** 主導権を持つブラウザ（undefined はまだ知らない、null は誰も持っていない） */
+  get controller(): string | null | undefined {
+    return this.ctl
+  }
+
+  /** 主導権を求めて、まだ取れたと知らせが来ていない */
+  get claimPending(): boolean {
+    return this.claiming !== null
+  }
+
+  /** このブラウザに主導権を移してもらう（覚えている大きさは忘れ、あとで送り直せるようにする） */
+  claim(): void {
+    this.sizes.clear()
+    const t = this.now()
+    this.claiming = { since: t, sent: t }
+    this.send({ t: 'claim', c: this.clientId })
+  }
+
+  /** 主導権を取れたと知らせが来なければ、送り直す（取りこぼされることがあるので） */
+  resendClaim(): void {
+    const c = this.claiming
+    if (!c) return
+    const t = this.now()
+    if (this.ctl === this.clientId) {
+      this.claiming = null
+      return
+    }
+    if (t - c.since >= CLAIM_GIVE_UP_MS) {
+      // 取れなかった: 今の状態を知らせ直す（ロックの画面を戻す）
+      this.claiming = null
+      const ctl = this.ctl
+      if (ctl !== undefined) for (const l of this.listeners) l.control?.(ctl)
+      return
+    }
+    if (t - c.sent < CLAIM_RESEND_MS) return
+    c.sent = t
+    this.send({ t: 'claim', c: this.clientId })
+  }
+
   statusOf(tab: string): TabStatus | undefined {
     return this.statuses.get(tab)
   }
@@ -416,6 +467,12 @@ export class PcLink {
       }
       case 'ev':
         for (const l of this.listeners) l.event?.(m.name, m.d)
+        break
+      case 'ctl':
+        if (m.c === this.clientId) this.claiming = null
+        if (this.ctl === m.c) return
+        this.ctl = m.c
+        for (const l of this.listeners) l.control?.(m.c)
         break
     }
   }
