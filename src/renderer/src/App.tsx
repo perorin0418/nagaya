@@ -564,6 +564,7 @@ export function App() {
           setBoard((v) => !v)
         }}
         onAppMenu={() => api.showAppMenu()}
+        onOpenBox={api.openBox ? () => api.openBox?.() : undefined}
         onNewSession={() => newSession()}
         onSessionMenu={sessionMenu}
         onGroupMenu={groupMenu}

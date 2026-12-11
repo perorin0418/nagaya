@@ -123,24 +123,24 @@ export function showMenu<T>(items: MenuItem<T>[], at: { x: number; y: number } =
   })
 }
 
-/** 確認の窓。OK なら true */
-export function confirmDialog(message: string, detail: string, ok: string): Promise<boolean> {
+/** 確認の窓。OK なら true（doc は出す先。別の窓に出すとき） */
+export function confirmDialog(message: string, detail: string, ok: string, doc: Document = document): Promise<boolean> {
   return new Promise((resolve) => {
-    const overlay = document.createElement('div')
+    const overlay = doc.createElement('div')
     overlay.className = 'overlay'
-    const box = document.createElement('div')
+    const box = doc.createElement('div')
     box.className = 'dialog small'
-    const h = document.createElement('h2')
+    const h = doc.createElement('h2')
     h.textContent = message
-    const p = document.createElement('div')
+    const p = doc.createElement('div')
     p.className = 'confirm-detail'
     p.textContent = detail
-    const buttons = document.createElement('div')
+    const buttons = doc.createElement('div')
     buttons.className = 'buttons'
-    const cancel = document.createElement('button')
+    const cancel = doc.createElement('button')
     cancel.type = 'button'
     cancel.textContent = 'キャンセル'
-    const okBtn = document.createElement('button')
+    const okBtn = doc.createElement('button')
     okBtn.type = 'button'
     okBtn.className = 'primary danger'
     okBtn.textContent = ok
@@ -159,7 +159,7 @@ export function confirmDialog(message: string, detail: string, ok: string): Prom
     overlay.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') finish(false)
     })
-    document.body.append(overlay)
+    doc.body.append(overlay)
     cancel.focus()
   })
 }

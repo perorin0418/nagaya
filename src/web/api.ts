@@ -144,7 +144,6 @@ export function createRemoteApi(opts: RemoteApiOptions): NagayaApi {
     | { k: 'keep' }
     | { k: 'reload-rules' }
     | { k: 'notify' }
-    | { k: 'box' }
     | { k: 'logout' }
 
   async function showAppMenu(): Promise<void> {
@@ -179,7 +178,6 @@ export function createRemoteApi(opts: RemoteApiOptions): NagayaApi {
       { separator: true },
       { label: 'ルールを再読み込み', value: { k: 'reload-rules' }, hint: 'Ctrl+Shift+R' },
       { separator: true },
-      ...(opts.openBox ? [{ label: '宅配ボックス…', value: { k: 'box' } as AppMenuValue }, { separator: true }] : []),
       { label: opts.local ? '暗号化の鍵を消す' : 'ログアウト', value: { k: 'logout' } },
     ])
     if (!v) return
@@ -199,9 +197,6 @@ export function createRemoteApi(opts: RemoteApiOptions): NagayaApi {
         break
       case 'notify':
         await Notification.requestPermission()
-        break
-      case 'box':
-        opts.openBox?.()
         break
       case 'logout':
         if (
@@ -379,6 +374,7 @@ export function createRemoteApi(opts: RemoteApiOptions): NagayaApi {
 
   return {
     showAppMenu: () => void showAppMenu(),
+    openBox: opts.openBox,
     pcs: () => multi.list(),
     onPcsChanged: pcsChanged.on,
     pcMenu,
