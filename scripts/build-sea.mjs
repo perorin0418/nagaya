@@ -10,12 +10,14 @@
 //     Node の公式の Linux 用と Windows 用に、束ねたプログラムだけを埋め込む（node-pty も判定ルールも要らない）。
 //     出力: dist-cli/nagaya-cli-<版>-linux-x64、dist-cli/nagaya-cli-<版>-win-x64.exe
 //   node scripts/build-sea.mjs box
-//     宅配ボックスのコマンド（koya のコンテナの中で使う）。Node の公式の Linux 用に、束ねたプログラムだけを埋め込む。
-//     出力: dist-box/nagaya-box-<版>-linux-x64（Node があるコンテナなら、dist-box/nagaya-box.cjs をそのまま node で動かしてもよい）
+//     宅配ボックスのコマンド。Node の公式の Linux 用と Windows 用に、束ねたプログラムだけを埋め込む。
+//     Windows 用は、nagaya-box.exe を 1 つ入れた zip にする（コマンドの名前を nagaya-box.exe にそろえるため）。
+//     出力: dist-box/nagaya-box-<版>-linux-x64、dist-box/nagaya-box-<版>-win-x64.zip
 //
 // 埋め込みのもとは、埋め込む先と同じ版の Node（Linux 用）で作る。コードキャッシュとスナップショットを使わないので、
 // Windows 用にも使える。
 import { createHash } from 'node:crypto'
+import { crc32, deflateRawSync } from 'node:zlib'
 import { execFileSync } from 'node:child_process'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -104,6 +106,49 @@ function inject(node, base, dest, assets) {
   execFileSync('npx', ['--yes', POSTJECT, dest, 'NODE_SEA_BLOB', blob, '--sentinel-fuse', FUSE], { stdio: 'inherit' })
 }
 
+/** ファイル 1 つだけの zip を作る（deflate。ZIP64 は使わないので 4 GiB 未満のファイルだけ） */
+function zipOne(fileName, data) {
+  const nameBuf = Buffer.from(fileName, 'utf8')
+  const body = deflateRawSync(data, { level: 9 })
+  const crc = crc32(data)
+  // 時刻は 1980-01-01 00:00（DOS 形式の最小値。作るたびに中身が変わらないように）
+  const time = 0
+  const date = (0 << 9) | (1 << 5) | 1
+  const local = Buffer.alloc(30)
+  local.writeUInt32LE(0x04034b50, 0)
+  local.writeUInt16LE(20, 4) // 展開に要る版
+  local.writeUInt16LE(0x0800, 6) // 名前は UTF-8
+  local.writeUInt16LE(8, 8) // deflate
+  local.writeUInt16LE(time, 10)
+  local.writeUInt16LE(date, 12)
+  local.writeUInt32LE(crc, 14)
+  local.writeUInt32LE(body.length, 18)
+  local.writeUInt32LE(data.length, 22)
+  local.writeUInt16LE(nameBuf.length, 26)
+  local.writeUInt16LE(0, 28)
+  const central = Buffer.alloc(46)
+  central.writeUInt32LE(0x02014b50, 0)
+  central.writeUInt16LE(20, 4) // 作った版
+  central.writeUInt16LE(20, 6)
+  central.writeUInt16LE(0x0800, 8)
+  central.writeUInt16LE(8, 10)
+  central.writeUInt16LE(time, 12)
+  central.writeUInt16LE(date, 14)
+  central.writeUInt32LE(crc, 16)
+  central.writeUInt32LE(body.length, 20)
+  central.writeUInt32LE(data.length, 24)
+  central.writeUInt16LE(nameBuf.length, 28)
+  central.writeUInt32LE(0, 42) // ローカルヘッダーの位置
+  const centralOffset = local.length + nameBuf.length + body.length
+  const end = Buffer.alloc(22)
+  end.writeUInt32LE(0x06054b50, 0)
+  end.writeUInt16LE(1, 8)
+  end.writeUInt16LE(1, 10)
+  end.writeUInt32LE(central.length + nameBuf.length, 12)
+  end.writeUInt32LE(centralOffset, 16)
+  return Buffer.concat([local, nameBuf, body, central, nameBuf, end])
+}
+
 const version = await latestLts()
 const node = await linuxNode(version)
 
@@ -133,7 +178,11 @@ if (target === 'service') {
 } else if (target === 'box') {
   const linux = join(out, `${name}-${pkg.version}-linux-x64`)
   inject(node, node, linux)
-  console.log(`作りました: dist-box/${linux.split('/').pop()}（Node ${version}）`)
+  const exe = join(out, `${name}.exe`)
+  inject(node, await winNode(version), exe)
+  const zip = join(out, `${name}-${pkg.version}-win-x64.zip`)
+  writeFileSync(zip, zipOne(`${name}.exe`, readFileSync(exe)))
+  console.log(`作りました: dist-box/${linux.split('/').pop()}・${zip.split('/').pop()}（Node ${version}）`)
 } else {
   const linux = join(out, `${name}-${pkg.version}-linux-x64`)
   inject(node, node, linux)
