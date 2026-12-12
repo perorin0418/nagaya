@@ -24,7 +24,7 @@ import icon from '../../resources/icon.png?asset'
 import { createCore } from './core'
 import { dirWebFiles } from './local/server'
 import { TRAY_NAME, trayDataDir } from './paths'
-import { downloadUpdate, launchUpdater, selfUpdateUnsupported, takeUpdateResult } from './selfUpdate'
+import { cleanupAfterUpdate, downloadUpdate, installUpdate, selfUpdateUnsupported, takeUpdateResult } from './selfUpdate'
 import { UpdateChecker } from './update'
 import type { ReleaseInfo } from '@shared/version'
 
@@ -176,7 +176,7 @@ function main(): void {
   }
 
   /**
-   * 更新する: zip をダウンロード → 更新のスクリプトを起動 → 表示を残して終わる（スクリプトが置き換えて起動し直す）。
+   * 更新する: zip をダウンロード → 展開してファイルを置き換える → 表示を残して終わり、新しい版で起動し直す。
    * 失敗したら onError で知らせる（トレイからならダイアログ、ブラウザからならブラウザへの知らせ）
    */
   async function runUpdate(release: ReleaseInfo, onError: (message: string, detail: string) => void): Promise<void> {
@@ -197,14 +197,17 @@ function main(): void {
       return
     }
     try {
-      launchUpdater(zip, release.version)
+      await installUpdate(zip, release.version)
     } catch (e) {
+      // 置き換えたものは元に戻してあるので、古い版のまま動き続ける
       updateProgress = null
       updateTray()
-      onError('更新を始められませんでした', (e as Error).message)
+      onError('更新を入れられませんでした', `${(e as Error).message}\n今の版（${app.getVersion()}）のまま動いています。`)
       return
     }
-    // 古い版が残ると、更新のスクリプトがファイルを置き換えられないので、確実に終わらせる
+    // Electron が、この nagaya が終わるのを待ってから、置き換えた nagaya-tray.exe を起動する
+    app.relaunch()
+    // 終わりの処理が止まっても、確実に終わらせる（app.exit でも起動し直す）
     setTimeout(() => app.exit(0), 5000)
     void quit(false)
   }
@@ -408,6 +411,7 @@ function main(): void {
     createTray()
     updates.start()
     reportUpdateResult()
+    cleanupAfterUpdate()
     // まだログインしておらず、ローカル接続も開かない設定なら、設定の窓を出す
     const st = remote.status()
     if (!st.loggedIn && !st.local.enabled) openSettings()
