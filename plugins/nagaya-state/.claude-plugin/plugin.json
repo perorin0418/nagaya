@@ -1,0 +1,5 @@
+{
+  "name": "nagaya-state",
+  "version": "0.1.0",
+  "description": "Claude Code の状態（作業中・入力待ち・質問への回答待ち）をステータスラインに書き、nagaya が正確に判定できるようにする mod"
+}

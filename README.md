@@ -300,6 +300,8 @@ Claude が `nagaya-box drop`・`pickup` を実行し、引換券を写し間違�
 シェルからなら `claude plugin marketplace add perorin0418/nagaya` と `claude plugin install nagaya-box@nagaya`。
 中身は [plugins/nagaya-box/skills/takuhai-box/SKILL.md](plugins/nagaya-box/skills/takuhai-box/SKILL.md)。
 
+同じマーケットプレイスには、状態の判定を確かにする mod `nagaya-state` もある（[判定を確かにする mod](#判定を確かにする-modnagaya-state)）。
+
 ### ローカル接続（LAN）
 
 回線が遅いときなど、インターネット（AWS）を通すと使い物にならない場合のために、同じ LAN のブラウザ（PC・スマホ）から
@@ -351,6 +353,28 @@ PC の nagaya（中継機）に **直接** つなぐ口を開ける。AWS を設
 
 非表示のセッションも判定を続ける。
 
+### 判定を確かにする mod（nagaya-state）
+
+Claude Code に mod（プラグイン）`nagaya-state` を入れると、Claude Code が自分の状態を、ステータスライン（入力欄の下）に `[nagaya:working]`・`[nagaya:idle]`・`[nagaya:blocked]` と書く。
+同梱のルールはこの文字も見るので、画面の見た目だけに頼るより確かに判定できる（「esc to interrupt」が出ていない作業中など）。
+
+```
+/plugin marketplace add perorin0418/nagaya
+/plugin install nagaya-state@nagaya
+```
+
+| 印 | 書くとき |
+|---|---|
+| `[nagaya:working]` | ターンが始まったとき。AskUserQuestion に答えた後 |
+| `[nagaya:idle]` | 起動したとき。ターンが終わったとき（中断・エラーを含む） |
+| `[nagaya:blocked]` | AskUserQuestion の質問に答えるのを待っているとき |
+
+- **許可の確認待ちは印にならない**。確認の画面は Claude Code 自身が描き、mod にはその間を知らせるイベントがない。その間も `[nagaya:working]` のままなので、
+  許可の確認待ちは、これまでどおり画面の選択肢の行で判定する（ルールの順で選択肢が先なので、`blocked` になる）
+- サブエージェントのターンでは印を変えない
+- mod を入れていなくても、これまでどおり画面の見た目で判定する
+- 中身は [plugins/nagaya-state/hooks/register.ts](plugins/nagaya-state/hooks/register.ts)
+
 ### 判定の詳細（デバッグ）
 
 ヘッダーの「判定の詳細」（Ctrl+Shift+D）で、判定に使った行・当たったルール・当たった行（色付き）・確定した状態を表示する。
@@ -369,18 +393,18 @@ herdr の `agent explain` に相当する。
     {
       "name": "選択肢（許可の確認・質問・フォルダーの信頼）",
       "state": "blocked",
-      "anyOf": ["^\\s*❯\\s*\\d+\\.\\s", "Enter to select"]
+      "anyOf": ["^\\s*❯\\s*\\d+\\.\\s", "Enter to select", "\\[nagaya:blocked\\]"]
     },
     {
-      "name": "作業中（esc to interrupt）",
+      "name": "作業中（esc to interrupt・nagaya-state の印）",
       "state": "working",
-      "anyOf": ["esc to interrupt"],
+      "anyOf": ["esc to interrupt", "\\[nagaya:working\\]"],
       "ignoreCase": true
     },
     {
-      "name": "入力欄",
+      "name": "入力欄（nagaya-state の印を含む）",
       "state": "idle",
-      "anyOf": ["^\\s*│\\s*[>❯]", "^\\s*[>❯](?:\\s(?!\\s*✔)|$)", "\\? for shortcuts"]
+      "anyOf": ["^\\s*│\\s*[>❯]", "^\\s*[>❯](?:\\s(?!\\s*✔)|$)", "\\? for shortcuts", "\\[nagaya:idle\\]"]
     }
   ]
 }
