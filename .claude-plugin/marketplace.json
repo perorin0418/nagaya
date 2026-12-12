@@ -7,6 +7,11 @@
       "name": "nagaya-box",
       "source": "./plugins/nagaya-box",
       "description": "nagaya の宅配ボックス（nagaya-box）で、koya とブラウザのあいだでファイルをやり取りする使い方を Claude に教えるスキル"
+    },
+    {
+      "name": "nagaya-state",
+      "source": "./plugins/nagaya-state",
+      "description": "Claude Code の状態（作業中・入力待ち・質問への回答待ち）をステータスラインに書き、nagaya の状態の判定を確かにする mod"
     }
   ]
 }
