@@ -8,14 +8,17 @@
 //     出力: dist-service/nagaya-service-<版>-linux-x64
 //   node scripts/build-sea.mjs cli
 //     Node の公式の Linux 用と Windows 用に、束ねたプログラムだけを埋め込む（node-pty も判定ルールも要らない）。
-//     出力: dist-cli/nagaya-cli-<版>-linux-x64、dist-cli/nagaya-cli-<版>-win-x64.exe
+//     出力: dist-cli/nagaya-cli-<版>-linux-x64、dist-cli/nagaya-cli-<版>-win-x64.exe（と、nagaya-tray に入れる nagaya-cli.exe）
 //   node scripts/build-sea.mjs box
 //     宅配ボックスのコマンド。Node の公式の Linux 用と Windows 用に、束ねたプログラムだけを埋め込む。
 //     Windows 用は、nagaya-box.exe を 1 つ入れた zip にする（コマンドの名前を nagaya-box.exe にそろえるため）。
 //     出力: dist-box/nagaya-box-<版>-linux-x64、dist-box/nagaya-box-<版>-win-x64.zip
+//   node scripts/build-sea.mjs oya
+//     大家デーモン（docs/oya.md）。cli と同じく、Linux 用と Windows 用に束ねたプログラムだけを埋め込む。
+//     出力: dist-oya/nagaya-oya-<版>-linux-x64、dist-oya/nagaya-oya-<版>-win-x64.exe（と、nagaya-tray に入れる nagaya-oya.exe）
 //
 //   --arch <x64|arm64>  Linux 用の CPU（既定は x64）。arm64 のときは Linux 用だけを作る（Windows 用は作らない）
-//     出力: dist-<service|cli|box>/nagaya-<service|cli|box>-<版>-linux-arm64
+//     出力: dist-<service|cli|box|oya>/nagaya-<service|cli|box|oya>-<版>-linux-arm64
 //
 // 埋め込みのもとは、埋め込む先と同じ版の Node（ビルドする機械の CPU 用の Linux 用）で作る。コードキャッシュと
 // スナップショットを使わないので、Windows 用にも、CPU の違う Linux 用にも使える（x64 の Linux で arm64 用を作れる）。
@@ -38,8 +41,8 @@ const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
 // 試すためのパッケージ（scripts/build-update-test.mjs --service）は、版だけを変えて作る
 if (process.env.NAGAYA_BUILD_VERSION) pkg.version = process.env.NAGAYA_BUILD_VERSION
 const target = process.argv[2]
-if (target !== 'service' && target !== 'cli' && target !== 'box') {
-  console.error('使い方: node scripts/build-sea.mjs <service|cli|box>')
+if (target !== 'service' && target !== 'cli' && target !== 'box' && target !== 'oya') {
+  console.error('使い方: node scripts/build-sea.mjs <service|cli|box|oya>')
   process.exit(2)
 }
 const ARCHES = ['x64', 'arm64']
@@ -212,5 +215,7 @@ if (target === 'service') {
   inject(node, base, linux)
   const win = join(out, `${name}-${pkg.version}-win-x64.exe`)
   inject(node, await winNode(version), win)
-  console.log(`作りました: dist-cli/${linux.split('/').pop()}・${win.split('/').pop()}（Node ${version}）`)
+  // nagaya-cli と大家デーモンは nagaya-tray の zip に入れる（electron-builder.yml の win.extraFiles が、版のない名前で読む）
+  copyFileSync(win, join(out, `${name}.exe`))
+  console.log(`作りました: dist-${target}/${linux.split('/').pop()}・${win.split('/').pop()}（Node ${version}）`)
 }

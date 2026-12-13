@@ -68,8 +68,8 @@ export class PtyManager {
     return this.ptys.has(id)
   }
 
-  /** reconnect が true なら、再接続のコマンド（あれば）で起動する */
-  start(cfg: TabConfig, cols: number, rows: number, reconnect = false): void {
+  /** reconnect が true なら、再接続のコマンド（あれば）で起動する。extraEnv は端末に足す環境変数 */
+  start(cfg: TabConfig, cols: number, rows: number, reconnect = false, extraEnv: Record<string, string> = {}): void {
     this.kill(cfg.id)
     const command = reconnect && cfg.reconnectCommand ? cfg.reconnectCommand : cfg.command
     const spec = spawnSpec({ command, cwd: cfg.cwd })
@@ -78,6 +78,7 @@ export class PtyManager {
     env.TERM = 'xterm-256color'
     env.COLORTERM = 'truecolor'
     env.TERM_PROGRAM = 'nagaya'
+    Object.assign(env, extraEnv)
     const p = pty.spawn(spec.file, spec.args, {
       name: 'xterm-256color',
       cols: Math.max(cols, 2),

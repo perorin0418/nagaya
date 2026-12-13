@@ -22,17 +22,22 @@ sudo apt install ./nagaya-service_<版>-1_amd64.deb        # Debian・Ubuntu 系
 
 arm64 の Linux では、`nagaya-service-<版>-1.aarch64.rpm`・`nagaya-service_<版>-1_arm64.deb` を使う。
 
-- `/usr/bin/nagaya-service`・`/usr/bin/nagaya-cli`（動いている中継機を操作するコマンド。[cli.md](cli.md)）と、systemd のユニット 2 つ（下の「常駐させる」）が入る。入れただけでは動かない（どのユーザーで動かすかを決めてから有効にする）
+- `/usr/bin/nagaya-service`・`/usr/bin/nagaya-cli`（動いている中継機を操作するコマンド。[cli.md](cli.md)）・`/usr/bin/nagaya-oya`（大家デーモン。中継機が起動と一緒に動かす。[oya.md](oya.md)）と、systemd のユニット 2 つ（下の「常駐させる」）が入る。入れただけでは動かない（どのユーザーで動かすかを決めてから有効にする）
 - パッケージには署名をしていない。新しい rpm（Fedora など）で署名がないと断られたら、`dnf install --nogpgcheck` か `rpm -i --nosignature` で入れる
 - 消すときは `sudo dnf remove nagaya-service`・`sudo apt remove nagaya-service`（動いている `nagaya-service@` のサービスは止める。ユーザーの設定・前回の表示は消さない）
 
 ### ファイルを置いて使う
 
-`nagaya-service-<版>-linux-x64`（arm64 なら `nagaya-service-<版>-linux-arm64`）を好きな場所に置いて、実行できるようにする。
+`nagaya-service-<版>-linux-x64`（arm64 なら `nagaya-service-<版>-linux-arm64`）を、PATH の通った場所に置いて、実行できるようにする。
+操作のコマンド（nagaya-cli）と大家デーモン（nagaya-oya）も、同じ場所に置く。nagaya-service は、自分と同じ場所の nagaya-oya を動かす（[oya.md](oya.md)）。
 
 ```bash
 install -m 755 nagaya-service-<版>-linux-x64 ~/.local/bin/nagaya-service
+install -m 755 nagaya-cli-<版>-linux-x64 ~/.local/bin/nagaya-cli
+install -m 755 nagaya-oya-<版>-linux-x64 ~/.local/bin/nagaya-oya
 ```
+
+rpm・deb で入れたときは、3 つとも `/usr/bin` に入る（PATH に入っている）。
 
 ## 使い方
 

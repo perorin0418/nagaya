@@ -1,7 +1,7 @@
 # 宅配ボックス（設計）
 
 koya の中で作ったファイルをブラウザで受け取り、ブラウザからも koya へファイルを渡すための機能。
-実装はブランチ `feat/takuhai-box`（AWS への配置での確認はまだ）。
+実装は main に入っている（`src/cli/box.ts`・`src/shared/box/`・`src/web/box.ts`）。
 
 ## 結論
 

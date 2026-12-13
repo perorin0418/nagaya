@@ -82,7 +82,7 @@ const RPC_MEMORY_MS = 2 * 60_000
  * 主導権を持たないブラウザからも受け付ける機能（読むだけのもの）。
  * ほかは状態を変えるので、主導権を持つブラウザからだけ受け付ける
  */
-const READ_ONLY_RPCS = new Set(['info', 'getLayout', 'explain', 'getRules', 'reloadRules', 'getSettings', 'updateStatus'])
+const READ_ONLY_RPCS = new Set(['info', 'getLayout', 'explain', 'getRules', 'reloadRules', 'getSettings', 'updateStatus', 'oyaDeskStatus', 'oyaChatThreads', 'oyaChatMessages'])
 /** 主導権を持たないブラウザからの、状態を変える機能の呼び出しを断るときの理由 */
 export const NOT_CONTROLLER_ERROR = 'ほかの場所で操作しています（主導権を取ると操作できます）'
 

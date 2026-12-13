@@ -229,10 +229,10 @@ export interface ControlMessage {
   c: string | null
 }
 
-/** PC からの知らせ（ルール・設定が変わった、端末の中のアプリがクリップボードに書いた） */
+/** PC からの知らせ（ルール・設定が変わった、端末の中のアプリがクリップボードに書いた、大家のチャットが変わった） */
 export interface EventMessage {
   t: 'ev'
-  name: 'rules' | 'settings' | 'clipboard' | 'notice'
+  name: 'rules' | 'settings' | 'clipboard' | 'notice' | 'oya'
   d: unknown
 }
 
@@ -362,7 +362,7 @@ export function asDownMessage(v: unknown): DownMessage | null {
     case 'mark':
       return isStr(v.tab) && isInt(v.gen) && isInt(v.s) ? { t: 'mark', tab: v.tab, gen: v.gen, s: v.s } : null
     case 'ev':
-      return v.name === 'rules' || v.name === 'settings' || v.name === 'clipboard' || v.name === 'notice'
+      return v.name === 'rules' || v.name === 'settings' || v.name === 'clipboard' || v.name === 'notice' || v.name === 'oya'
         ? { t: 'ev', name: v.name, d: v.d }
         : null
     case 'ctl':

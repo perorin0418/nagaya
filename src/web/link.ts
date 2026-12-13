@@ -143,7 +143,7 @@ export interface PcLinkEvents {
   layout?(layout: Layout): void
   status?(s: TabStatus): void
   stream?(tab: string, actions: StreamAction[]): void
-  event?(name: 'rules' | 'settings' | 'clipboard' | 'notice', d: unknown): void
+  event?(name: 'rules' | 'settings' | 'clipboard' | 'notice' | 'oya', d: unknown): void
   /** 主導権を持つブラウザが分かった・変わった */
   control?(c: string | null): void
 }

@@ -1,4 +1,4 @@
-# nagaya-service（画面のない中継機）と nagaya-cli（操作のコマンド）の rpm・deb（scripts/build-service-packages.mjs が作る）
+# nagaya-service（画面のない中継機）と nagaya-cli（操作のコマンド）、nagaya-oya（大家デーモン）の rpm・deb（scripts/build-service-packages.mjs が作る）
 name: nagaya-service
 arch: ${NAGAYA_ARCH}
 platform: linux
@@ -7,7 +7,7 @@ release: 1
 maintainer: perorin0418
 description: |
   nagaya の画面のない中継機。Linux で、ブラウザから Claude Code のセッションを見て操作できるようにする。
-  中継機の実行ファイル（nagaya-service）・操作のコマンド（nagaya-cli）・systemd のユニット。
+  中継機の実行ファイル（nagaya-service）・操作のコマンド（nagaya-cli）・大家デーモン（nagaya-oya）・systemd のユニット。
 homepage: https://github.com/perorin0418/nagaya
 license: MIT
 section: utils
@@ -18,6 +18,11 @@ contents:
       mode: 0755
   - src: ${NAGAYA_CLI}
     dst: /usr/bin/nagaya-cli
+    file_info:
+      mode: 0755
+  # 大家デーモン。nagaya-service が、設定の場所に oya/ があれば子プロセスとして動かす（docs/oya.md）
+  - src: ${NAGAYA_OYA}
+    dst: /usr/bin/nagaya-oya
     file_info:
       mode: 0755
   - src: packaging/service/nagaya-service@.service
