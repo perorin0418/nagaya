@@ -19,6 +19,7 @@
     "build:box": "vite build --config vite.sea.config.mts --mode box && node scripts/build-sea.mjs box",
     "build:pty-linux": "node scripts/build-pty-linux.mjs --install",
     "build:service-packages": "node scripts/build-service-packages.mjs",
+    "build:release": "node scripts/build-release.mjs",
     "dev:web": "vite --config vite.web.config.mts",
     "dist:win": "electron-vite build && npm run build:web && electron-builder --win --x64",
     "dist:mac": "electron-vite build && npm run build:web && electron-builder --mac",
