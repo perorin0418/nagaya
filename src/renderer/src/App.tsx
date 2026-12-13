@@ -214,7 +214,8 @@ export function App() {
   useEffect(() => {
     if (!loaded) return
     dashboardRef.current = dashboard || board
-    focusTabRef.current = dashboard || board ? null : tabId
+    // 大家のチャットを出しているあいだは、入力欄がキーボードの入力先（後ろの端末には戻さない）
+    focusTabRef.current = dashboard || board || chatShown ? null : tabId
     if (board) {
       // ボードでは端末を出さないので、画面と出力は送ってもらわない（状態だけで動く）
       visibleRef.current = []
@@ -234,8 +235,8 @@ export function App() {
     api.reportSelected(selectedId, tabId, ids)
     visibleRef.current = ids
     if (document.hasFocus()) markRead(ids)
-    if (tabId) requestAnimationFrame(() => terminals.focus(tabId))
-  }, [selectedId, tabId, visibleKey, loaded, markRead, dashboard, board, allTabIds, panelTab])
+    if (tabId && !chatShown) requestAnimationFrame(() => terminals.focus(tabId))
+  }, [selectedId, tabId, visibleKey, loaded, markRead, dashboard, board, allTabIds, panelTab, chatShown])
 
   // 端末以外（タブ・ボタンなど）にはフォーカスを渡さない
   useEffect(
