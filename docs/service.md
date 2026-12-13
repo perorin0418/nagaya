@@ -109,9 +109,16 @@ rpm・deb で入れて、systemd（`nagaya-service@<ユーザー名>` か `syste
 
 - root の側は、依頼の中身を信用しない。入れるのは、GitHub の最新の正式なリリースで、今の版より新しいものだけ。依頼は同じ PC の誰でも置ける（置けても、最新の版に入れ直して起動し直すことしかできない）
 - root で GitHub（api.github.com・github.com の 443 番）に直接出られる必要がある
-- 更新のログ: `journalctl -u nagaya-service-update`。結果は `/var/lib/nagaya-service/update/result.json`
+- 更新のログ: `/var/lib/nagaya-service/update/update.log`（`journalctl -u nagaya-service-update` にも出す）。結果は `/var/lib/nagaya-service/update/result.json`。中継機の側の依頼と待ち合わせは、中継機のログ（`[update]`）に出す
 - 手で `dnf install`・`apt install` で新しい版を入れたときは、動いている中継機は古い版のまま動き続ける。`systemctl restart` で起動し直す
 - この仕組みのない版（2.3.1 まで）からは、一度だけ手で新しい版を入れる。2.3.1 までの rpm・deb は、入れ直すときに `nagaya-service@` のサービスを止めるので、入れたあとに `systemctl start` で動かし直す
+
+## ログ
+
+- `~/.config/nagaya-service/logs/nagaya-service.log`（設定の場所の `logs/`）。`run` は、同じものを標準出力にも出す（systemd で動かしているなら、`journalctl -u nagaya-service@<ユーザー名>` や `journalctl --user -u nagaya-service` で見られる）
+- `login`・`passphrase`・`local`・`logout` で設定を変えたことも、同じファイルに書く
+- 更新の root の側は `/var/lib/nagaya-service/update/update.log`
+- 1 行 1 件（時刻・重さ・区分・本文。エラーはスタックも）。5 MB を超えたら `.1`〜`.3` に送る。パスワード・合言葉・トークン・端末の中身は書かない
 
 ## 操作する（bot から使う）
 

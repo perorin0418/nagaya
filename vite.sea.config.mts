@@ -13,6 +13,8 @@ import { resolve } from 'node:path'
 import { defineConfig, type Plugin } from 'vite'
 
 const pkg = JSON.parse(readFileSync(resolve(import.meta.dirname, 'package.json'), 'utf8')) as { version: string }
+// 試すためのパッケージ（scripts/build-update-test.mjs --service）は、版だけを変えて作る
+if (process.env.NAGAYA_BUILD_VERSION) pkg.version = process.env.NAGAYA_BUILD_VERSION
 
 /** node-pty の lib/utils.js を src/cli/native.ts に差し替える */
 const ptyNative: Plugin = {

@@ -38,6 +38,8 @@ export interface ReleaseAsset {
   size: number
   /** SHA-256（16進の小文字。GitHub が出していなければ null） */
   sha256: string | null
+  /** 手元のファイル（試すための zip。NAGAYA_UPDATE_ZIP）。あれば、ダウンロードせずにこれを使う */
+  localPath?: string
 }
 
 const DOWNLOAD_PREFIX = 'https://github.com/perorin0418/nagaya/releases/download/'

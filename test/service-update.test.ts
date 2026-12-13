@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { parseRequest, parseResult, pickPackage } from '../src/cli/serviceUpdate'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { localPackageRelease, parseRequest, parseResult, pickPackage } from '../src/cli/serviceUpdate'
 import type { ReleaseInfo } from '../src/shared/version'
 
 const ID = '0123456789abcdef0123456789abcdef'
@@ -45,5 +48,32 @@ describe('pickPackage（入れ方に合う添付を選ぶ）', () => {
 
   it('SHA-256 のないものは使わない', () => {
     expect(pickPackage(release, 'deb')).toBeNull()
+  })
+})
+
+describe('localPackageRelease（試すための手元のパッケージ。NAGAYA_UPDATE_PACKAGE）', () => {
+  it('rpm・deb の名前から版を読み、SHA-256 がなくても選べる', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'nagaya-pkg-'))
+    try {
+      const rpm = join(dir, 'nagaya-service-2.4.2-1.x86_64.rpm')
+      const deb = join(dir, 'nagaya-service_2.4.2-1_amd64.deb')
+      writeFileSync(rpm, 'rpm')
+      writeFileSync(deb, 'deb')
+      const r = localPackageRelease(rpm)!
+      expect(r.version).toBe('2.4.2')
+      expect(r.serviceRpm?.localPath).toBe(rpm)
+      expect(r.serviceDeb).toBeNull()
+      expect(pickPackage(r, 'rpm')).toBe(r.serviceRpm)
+      expect(pickPackage(r, 'deb')).toBeNull()
+      expect(localPackageRelease(deb)?.serviceDeb?.localPath).toBe(deb)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('名前が違う・ファイルがないものは使わない', () => {
+    expect(localPackageRelease(undefined)).toBeNull()
+    expect(localPackageRelease('/nonexistent/nagaya-service-2.4.2-1.x86_64.rpm')).toBeNull()
+    expect(localPackageRelease('/tmp/other.rpm')).toBeNull()
   })
 })

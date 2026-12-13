@@ -12,6 +12,8 @@ const NFPM = 'github.com/goreleaser/nfpm/v2/cmd/nfpm@latest'
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const cache = join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'nagaya-build')
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+// 試すためのパッケージ（scripts/build-update-test.mjs --service）は、版だけを変えて作る
+if (process.env.NAGAYA_BUILD_VERSION) pkg.version = process.env.NAGAYA_BUILD_VERSION
 const exe = join(root, 'dist-service', `nagaya-service-${pkg.version}-linux-x64`)
 const cli = join(root, 'dist-cli', `nagaya-cli-${pkg.version}-linux-x64`)
 for (const [f, cmd] of [

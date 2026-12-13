@@ -17,6 +17,9 @@ import {
   type SavedScreen,
   type TabConfig,
 } from '@shared/types'
+import { logger } from '../log'
+
+const log = logger('terminals')
 
 const DETECT_INTERVAL_MS = 200
 /** 再接続までの待ち時間（秒）。回数が増えるほど長くし、最後の値で繰り返す */
@@ -367,6 +370,7 @@ export class HostTerminals {
       this.setConn(e, { status: 'running' })
     } catch (err) {
       e.running = false
+      log.error(`タブを起動できませんでした（${e.cfg.id}）`, err)
       this.write(e, `\r\n\x1b[31m起動できませんでした: ${(err as Error).message}\x1b[0m\r\n\x1b[2m[Enter で再試行します]\x1b[0m\r\n`)
       this.setConn(e, { status: 'exited' })
     }

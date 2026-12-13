@@ -19,6 +19,9 @@ import type {
   TabConfig,
   ThemeSetting,
 } from '@shared/types'
+import { logger } from './log'
+
+const log = logger('store')
 
 const VERSION = 3
 
@@ -64,7 +67,7 @@ export class SessionStore {
       if (raw.version !== VERSION) this.save() // 古い形式なら新しい形式で書き直す
     } catch (e) {
       // 壊れていたら退避して空から始める
-      console.error('セッション一覧を読めませんでした', e)
+      log.error(`セッション一覧を読めませんでした。退けて空から始めます（${this.file}）`, e)
       try {
         renameSync(this.file, `${this.file}.broken-${Date.now()}`)
       } catch {

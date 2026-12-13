@@ -8,5 +8,6 @@ dist-test2/
 dist-service/
 dist-cli/
 dist-box/
+dist-update-test/
 dist-linux/
 build/native/

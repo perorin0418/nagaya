@@ -162,15 +162,36 @@ SSH が不意に切れたとき（ssh の終了コードが **255** のとき）
 1. 確認のダイアログが出る（動いているタブのプロセスはすべて終わる）
 2. リリースの `nagaya-tray-<版>-win-x64.zip` をダウンロードする。進み具合はタスクバーとヘルプのメニューに出る。
    ダウンロードしたものは、リリースの大きさと SHA-256（GitHub が出している値）で確かめる
-3. 動いている nagaya の中で zip を展開し、今の nagaya のフォルダーのファイルを置き換える（PowerShell などの外のプログラムは使わない）。
-   動いているファイルは名前を「<名前>.nagaya-old」に変えて退け、新しいファイルを同じ名前で置く。途中で失敗したら元に戻し、理由をダイアログで出して、前の版のまま動き続ける
-4. 端末の表示を残して nagaya を終わり、新しい版で起動し直す。うまくいけば「nagaya x.y.z に更新しました」と通知する。退けた「.nagaya-old」は、このときに消す
+3. zip を展開し、更新役を起動する。更新役は、展開した新しい版の `nagaya-tray.exe` を Node として動かすもの（`ELECTRON_RUN_AS_NODE=1`。PowerShell などの外のプログラムは使わない。`src/main/updateHelper.cjs`）。
+   更新役が動き始めたことを確かめられなければ、更新をやめて、理由をダイアログで出し、前の版のまま動き続ける
+4. 端末の表示を残して nagaya を終わる。更新役は nagaya が終わるのを待ってから、ファイルを置き換える
+   （動いている nagaya は `app.asar` などを、名前を変えさせない開き方で開いたままにするので、動いている間は置き換えられない）。
+   古いファイルは「<名前>.nagaya-old」に退けてから置き、使われていて置けないときは待ってやり直す。失敗したら元に戻す
+5. 更新役が nagaya を起動する（失敗したときは前の版のまま）。うまくいけば「nagaya x.y.z に更新しました」と通知する
 
 - 使えるのは、Windows で zip を展開して使っているとき（NSIS でインストールしたときも、フォルダーに書き込めれば使える）。macOS・開発中の起動、nagaya のフォルダーに書き込めないとき、リリースに zip がないときは、リリースのページを開くよう案内する
 - 前の版にしかないファイルは消さない（フォルダーに置いた自分のファイルを消さないように）
 - フォルダーの名前（`nagaya-tray-1.0.0-win-x64` など）は変わらない
 - 展開と置き換えのあいだ（数秒〜数十秒）は何も出ない
 - 作業用のファイルは `%TEMP%\nagaya-update\` に置く（うまくいったら消す）
+- 各段階（ダウンロード・展開・更新役の起動・置き換え・起動し直し）と失敗の理由は、ログ（nagaya は `[update]`、更新役は `[update-helper]`）に残す。失敗のダイアログにもログの場所を出す
+- ファイルの読み書きは、asar の扱いのない fs（Electron の `original-fs`）で行う。Electron の fs は `app.asar` をアーカイブとして扱い、書き出せないため（2.4.0 で更新が失敗した原因）
+- リリースの前に、Windows で更新が最後まで通ることを確かめる（[docs/release.md](docs/release.md)）
+
+### ログ
+
+動きと失敗の理由を、ファイルに残す（1 行 1 件。時刻・重さ（INFO・WARN・ERROR）・区分・本文。エラーはスタックも）。
+
+| 対象 | 場所 |
+|---|---|
+| nagaya-tray（Windows） | `%APPDATA%\nagaya-tray\logs\nagaya-tray.log`（トレイの「ログのフォルダーを開く」） |
+| nagaya-tray（macOS） | `~/Library/Application Support/nagaya-tray/logs/nagaya-tray.log` |
+| nagaya-service | `~/.config/nagaya-service/logs/nagaya-service.log`（`run` は systemd のジャーナルにも出す） |
+| nagaya-service の更新（root） | `/var/lib/nagaya-service/update/update.log` |
+
+- 書くもの: 起動（版・OS・実行ファイル・設定の場所）と終了、更新の各段階、リモート・ローカル接続の状態の変化、ログイン・ログアウト・設定の変更、セッションの作成・削除、タブの起動・終了（終了コード）、判定ルールの読み込みの失敗、扱われなかった例外、画面などのプロセスが落ちたこと
+- 書かないもの: パスワード・合言葉・トークン・端末の中身（入力・出力）
+- 5 MB を超えたら `.1`〜`.3` に送る
 
 ### テーマ
 
@@ -583,6 +604,8 @@ scripts/make-icons.sh
 `build/icon.ico`（Windows）、`build/icon.png`（macOS・Linux）、`resources/icon.png`（実行中のウィンドウ）ができる。
 
 ### 配布物を作る
+
+リリースの手順（テスト・Windows での更新の確認・リリースの出し方）は [docs/release.md](docs/release.md)。
 
 Windows で:
 

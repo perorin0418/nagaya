@@ -4,7 +4,8 @@
  * 画面と操作はすべてブラウザ（リモート）で行う。トレイからは、リモート接続の設定・終了などだけを行う
  */
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { release as osRelease } from 'node:os'
+import { dirname, join } from 'node:path'
 import {
   app,
   BrowserWindow,
@@ -23,8 +24,9 @@ import type { RemoteLoginInput } from '@shared/types'
 import icon from '../../resources/icon.png?asset'
 import { createCore } from './core'
 import { dirWebFiles } from './local/server'
+import { configureLog, logFile, logger, logUncaught } from './log'
 import { TRAY_NAME, trayDataDir } from './paths'
-import { cleanupAfterUpdate, downloadUpdate, installUpdate, selfUpdateUnsupported, takeUpdateResult } from './selfUpdate'
+import { cleanupAfterUpdate, downloadUpdate, installUpdate, localRelease, selfUpdateUnsupported, takeUpdateResult } from './selfUpdate'
 import { UpdateChecker } from './update'
 import type { ReleaseInfo } from '@shared/version'
 
@@ -34,14 +36,34 @@ const APP_ID = 'io.github.perorin0418.nagaya'
 app.setName(TRAY_NAME)
 app.setPath('userData', trayDataDir())
 
+// ログ（userData/logs/nagaya-tray.log）。二重起動で終わる 2 つ目も、そのことを残す
+configureLog({ file: join(app.getPath('userData'), 'logs', 'nagaya-tray.log') })
+const log = logger('tray')
+const updateLog = logger('update')
+logUncaught((err) => {
+  // 既定の動き（エラーのダイアログを出して動き続ける）に合わせる
+  dialog.showErrorBox('nagaya で想定していないエラーが起きました', `${(err as Error)?.stack ?? String(err)}\n\nログ: ${logFile()}`)
+})
+
 // 2つ目を起動したら、1つ目の設定の窓を出して終わる（同じセッションが二重に起動しないように）
 if (!app.requestSingleInstanceLock()) {
+  log.info(`ほかの nagaya が動いているので終わります（pid ${process.pid}）`)
   app.quit()
 } else {
   main()
 }
 
 function main(): void {
+  log.info(
+    `nagaya ${app.getVersion()} を起動しました（pid ${process.pid}、${process.platform} ${osRelease()} ${process.arch}、` +
+      `Electron ${process.versions.electron}、Node ${process.versions.node}、${app.isPackaged ? '配布物' : '開発中'}、` +
+      `実行ファイル ${process.execPath}、設定 ${app.getPath('userData')}）`,
+  )
+  // 画面・GPU・ユーティリティのプロセスが落ちたら残す
+  app.on('render-process-gone', (_e, wc, d) => log.error(`画面のプロセスが終わりました（${d.reason}、終了コード ${d.exitCode}、${wc.getURL()}）`))
+  app.on('child-process-gone', (_e, d) => {
+    if (d.reason !== 'clean-exit') log.error(`子のプロセスが終わりました（${d.type}${d.name ? ` ${d.name}` : ''}、${d.reason}、終了コード ${d.exitCode}）`)
+  })
   if (process.platform === 'win32') app.setAppUserModelId(APP_ID)
   // macOS ではドックに出さない（トレイだけ）
   app.dock?.hide()
@@ -72,7 +94,6 @@ function main(): void {
       updateTray()
     },
     onTabsChanged: () => updateTray(),
-    log: (m) => console.log(m),
     // ローカル接続で配るブラウザ用の画面（配布物では resources/web、開発中は npm run build:web で作る dist-web）
     webFiles: () => {
       const dir = app.isPackaged ? join(process.resourcesPath, 'web') : join(app.getAppPath(), 'dist-web')
@@ -84,6 +105,7 @@ function main(): void {
       const latest = updates.latest
       const blocker = updateBlocker(latest)
       if (blocker || !latest) throw new Error(blocker ?? '最新の版です')
+      updateLog.info(`ブラウザから更新を頼まれました: ${latest.version}`)
       void runUpdate(latest, (message, detail) => core.notice(message, detail))
       return { version: latest.version }
     },
@@ -106,6 +128,7 @@ function main(): void {
       })
       if (response !== 0) return
     }
+    log.info(`終わります（動いているタブ ${n} 枚）`)
     app.quit()
   }
 
@@ -121,7 +144,7 @@ function main(): void {
     })
     updateNotification.on('click', () => void shell.openExternal(release.url))
     updateNotification.show()
-  }, (input, init) => net.fetch(input as string, init))
+  }, (input, init) => net.fetch(input as string, init), localRelease)
   let updateProgress: number | null = null
 
   async function checkUpdateNow(): Promise<void> {
@@ -157,6 +180,7 @@ function main(): void {
   async function updateAndRestart(release: ReleaseInfo): Promise<void> {
     const blocker = updateBlocker(release)
     if (blocker) {
+      updateLog.warn(`再起動して更新できません: ${blocker}`)
       await dialog.showMessageBox({ type: 'warning', message: '再起動して更新できません', detail: `${blocker}。` })
       return
     }
@@ -172,6 +196,7 @@ function main(): void {
         (n > 0 ? `\n動いているタブ（${n} 枚）のプロセスはすべて終了します。` : ''),
     })
     if (response !== 0) return
+    updateLog.info(`トレイから更新を始めます: ${release.version}`)
     await runUpdate(release, (message, detail) => void dialog.showMessageBox({ type: 'error', message, detail }))
   }
 
@@ -181,6 +206,7 @@ function main(): void {
    */
   async function runUpdate(release: ReleaseInfo, onError: (message: string, detail: string) => void): Promise<void> {
     const asset = release.winZip!
+    updateLog.info(`${app.getVersion()} → ${release.version} に更新します（実行ファイル ${process.execPath}）`)
     updateProgress = 0
     updateTray()
     let zip: string
@@ -191,23 +217,25 @@ function main(): void {
         if (Math.floor(ratio * 20) !== before) updateTray()
       })
     } catch (e) {
+      updateLog.error('更新をダウンロードできませんでした', e)
       updateProgress = null
       updateTray()
-      onError('更新をダウンロードできませんでした', (e as Error).message)
+      onError('更新をダウンロードできませんでした', `${(e as Error).message}\nログ: ${logFile()}`)
       return
     }
     try {
       await installUpdate(zip, release.version)
     } catch (e) {
-      // 置き換えたものは元に戻してあるので、古い版のまま動き続ける
+      // nagaya のフォルダーには何もしていないので、古い版のまま動き続ける
+      updateLog.error(`更新を入れられませんでした（${app.getVersion()} のまま動き続けます）`, e)
       updateProgress = null
       updateTray()
-      onError('更新を入れられませんでした', `${(e as Error).message}\n今の版（${app.getVersion()}）のまま動いています。`)
+      onError('更新を入れられませんでした', `${(e as Error).message}\n今の版（${app.getVersion()}）のまま動いています。\nログ: ${logFile()}`)
       return
     }
-    // Electron が、この nagaya が終わるのを待ってから、置き換えた nagaya-tray.exe を起動する
-    app.relaunch()
-    // 終わりの処理が止まっても、確実に終わらせる（app.exit でも起動し直す）
+    // 更新役が動き始めたので終わる（更新役が、終わるのを待って置き換え、nagaya を起動する）
+    updateLog.info('終わります（更新役が置き換えて起動し直します）')
+    // 終わりの処理が止まっても、確実に終わらせる（更新役は 60 秒まで待つ）
     setTimeout(() => app.exit(0), 5000)
     void quit(false)
   }
@@ -234,6 +262,8 @@ function main(): void {
   function reportUpdateResult(): void {
     const r = takeUpdateResult()
     if (!r) return
+    if (r.type === 'ok') updateLog.info(`更新して起動し直しました（${r.version} を入れ、今の版は ${app.getVersion()}）`)
+    else updateLog.error(`前回の更新の結果: 失敗（${r.message}）`)
     if (r.type === 'ok') {
       if (Notification.isSupported()) new Notification({ title: `nagaya ${app.getVersion()} に更新しました`, body: '' }).show()
     } else {
@@ -288,6 +318,7 @@ function main(): void {
         checked: s.local.enabled,
         click: (item) => {
           remote.setLocal({ enabled: item.checked }).catch((e: Error) => {
+            log.warn('ローカル接続を開けません', e)
             void dialog.showMessageBox({ type: 'warning', message: 'ローカル接続を開けません', detail: e.message })
           })
         },
@@ -309,6 +340,7 @@ function main(): void {
           void shell.openPath(rules.userDir)
         },
       },
+      { label: 'ログのフォルダーを開く', click: () => void shell.openPath(dirname(logFile()!)) },
       { type: 'separator' },
       { label: '終了', click: () => void quit() },
     ]
@@ -370,6 +402,7 @@ function main(): void {
     try {
       return { status: await remote.login(input) }
     } catch (err) {
+      log.warn('ログインできませんでした', err)
       return { status: remote.status(), error: (err as Error).message }
     }
   })
@@ -419,6 +452,7 @@ function main(): void {
 
   app.on('before-quit', () => {
     // トレイの「終了」以外（OS の終了など）で終わるときも、表示は残す
+    log.info('終わりの処理をします（before-quit）')
     updates.stop()
     core.shutdown()
   })
