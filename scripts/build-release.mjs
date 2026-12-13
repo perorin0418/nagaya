@@ -1,0 +1,96 @@
+#!/usr/bin/env node
+// リリースに添付するものを、まとめてビルドする（npm run build:release）。
+//
+//   1. 依存を入れる（npm ci）。package-lock.json が前に入れたときと同じなら省く（--ci で必ず入れる）
+//   2. ブラウザ用の画面（dist-web）を 1 回だけ作る（Windows 版と nagaya-service の両方が使う）
+//   3. 次の 2 つを同時に進める（--serial なら順に）
+//      - Windows: electron-vite build → electron-builder（dist/nagaya-tray-<版>-win-x64.zip）
+//      - Linux など: nagaya-service → nagaya-cli → nagaya-box → rpm・deb（dist-service・dist-cli・dist-box）
+//        （同じ Node のキャッシュ（~/.cache/nagaya-build）を使うので、この中は順に進める）
+//
+// どれかが失敗したら、もう一方も止めて、終了コード 1 で終わる。各行の先頭に [win]・[linux] を付けて出す。
+import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+const forceCi = process.argv.includes('--ci')
+const serial = process.argv.includes('--serial')
+/** 前に npm ci したときの package-lock.json の SHA-256 */
+const lockStamp = join(root, 'node_modules', '.nagaya-lock-sha256')
+
+const running = new Set()
+const started = Date.now()
+const secs = (ms) => `${Math.round(ms / 1000)} 秒`
+
+/** コマンドを動かす。出力の各行に label を付ける */
+function run(label, cmd, args) {
+  return new Promise((resolve, reject) => {
+    const t = Date.now()
+    console.log(`[${label}] $ ${cmd} ${args.join(' ')}`)
+    const child = spawn(cmd, args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], env: process.env })
+    running.add(child)
+    for (const stream of [child.stdout, child.stderr]) {
+      let rest = ''
+      stream.on('data', (chunk) => {
+        const lines = (rest + chunk.toString()).split('\n')
+        rest = lines.pop()
+        for (const line of lines) console.log(`[${label}] ${line}`)
+      })
+      stream.on('end', () => rest && console.log(`[${label}] ${rest}`))
+    }
+    child.on('error', reject)
+    child.on('close', (code, signal) => {
+      running.delete(child)
+      if (code === 0) {
+        console.log(`[${label}] 終わりました（${secs(Date.now() - t)}）: ${cmd} ${args.join(' ')}`)
+        resolve()
+      } else reject(new Error(`[${label}] ${cmd} ${args.join(' ')} が失敗しました（${signal ?? `終了コード ${code}`}）`))
+    })
+  })
+}
+
+const sha256 = (file) => createHash('sha256').update(readFileSync(file)).digest('hex')
+
+async function installDeps() {
+  const lock = sha256(join(root, 'package-lock.json'))
+  const same = existsSync(join(root, 'node_modules', '.package-lock.json')) && existsSync(lockStamp) && readFileSync(lockStamp, 'utf8').trim() === lock
+  if (same && !forceCi) {
+    console.log('[deps] package-lock.json が前に入れたときと同じなので、npm ci を省きます（必ず入れるなら --ci）')
+    return
+  }
+  rmSync(lockStamp, { force: true })
+  await run('deps', 'npm', ['ci'])
+  writeFileSync(lockStamp, `${lock}\n`)
+}
+
+async function windows() {
+  await run('win', 'npx', ['electron-vite', 'build'])
+  await run('win', 'npx', ['electron-builder', '--win', 'zip', '--x64'])
+}
+
+async function linux() {
+  for (const target of ['service', 'cli', 'box']) {
+    await run('linux', 'npx', ['vite', 'build', '--config', 'vite.sea.config.mts', '--mode', target])
+    await run('linux', 'node', ['scripts/build-sea.mjs', target])
+  }
+  await run('linux', 'node', ['scripts/build-service-packages.mjs'])
+}
+
+try {
+  await installDeps()
+  // 前の版のものが混ざらないように消す（dist-web は build:web が作り直す）
+  for (const d of ['dist', 'dist-service', 'dist-cli', 'dist-box']) rmSync(join(root, d), { recursive: true, force: true })
+  await run('web', 'npx', ['vite', 'build', '--config', 'vite.web.config.mts'])
+  if (serial) {
+    await windows()
+    await linux()
+  } else await Promise.all([windows(), linux()])
+  console.log(`すべて終わりました（${secs(Date.now() - started)}）`)
+} catch (e) {
+  for (const child of running) child.kill('SIGTERM')
+  console.error(e.message)
+  process.exit(1)
+}

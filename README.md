@@ -614,6 +614,23 @@ npm run build:service-packages   # dist-service/ に rpm と deb（nagaya-servic
 Node の単一実行ファイル（SEA）の仕組みで、束ねたプログラムを埋め込んで作る（`scripts/build-sea.mjs`）。
 nagaya-service には、node-pty の部品と判定ルールも埋め込む。`build:service`・`build:cli` は、それぞれ出力のフォルダーを空にしてから作る。
 
+### リリースに添付するものをまとめて作る
+
+Linux（x64）で:
+
+```bash
+npm run build:release            # 速さのために、下の 1・3 を行う
+npm run build:release -- --ci    # npm ci を必ず行う
+npm run build:release -- --serial  # Windows 版と Linux 版を順に作る（比べるとき・出力を追いやすくしたいとき）
+```
+
+1. `package-lock.json` が前に `npm ci` したときと同じなら、`npm ci` を省く（入れたときの SHA-256 を `node_modules/.nagaya-lock-sha256` に置く）
+2. ブラウザ用の画面（`dist-web`）を 1 回だけ作る（Windows 版と nagaya-service の両方が使う）
+3. Windows 版（`dist/nagaya-tray-<版>-win-x64.zip`）と、Linux 版など（`dist-service`・`dist-cli`・`dist-box`。rpm・deb まで）を同時に作る
+
+`dist`・`dist-service`・`dist-cli`・`dist-box` は、空にしてから作る。各行の先頭に `[win]`・`[linux]` が付く。
+手元（8 コア、`dohyo` で 6 コアに絞る）では、npm ci を省いて同時に作ると約 5 分、順に作ると約 6.5 分、npm ci も行うとさらに 2 分ほどかかった。
+
 ## 未決事項・制限
 
 - **アプリを閉じると、中のセッションも終わる**（SSH が切れ、Claude Code も止まる。表示だけは残る）。閉じても動き続けるようにするには Linux 側でセッションを保持する必要がある（koya にセッション機能を足し、nagaya は開くたびにつなぎ直す案）。koya 側の変更が要るので別作業
