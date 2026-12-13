@@ -1390,3 +1390,212 @@ button.choice.esc {
 .dialog .unlock-input {
   font-size: 16px;
 }
+
+/* ---- 大家の受付のチャット（OyaChat.tsx） ---- */
+.oya-chat {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  background: var(--bg);
+  color: var(--text);
+}
+.oya-chat[hidden] {
+  display: none;
+}
+.oya-threads {
+  width: 240px;
+  flex: none;
+  overflow-y: auto;
+  border-right: 1px solid var(--border);
+  background: var(--side);
+  padding: 8px;
+}
+.oya-thread {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-bottom: 4px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+}
+.oya-thread:hover {
+  background: var(--hover);
+}
+.oya-thread.on {
+  background: var(--sel);
+}
+.oya-thread.new {
+  color: var(--blue-fg);
+  font-weight: 600;
+}
+.oya-thread-title {
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.oya-thread-last {
+  font-size: 12px;
+  color: var(--text2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.oya-thread-time {
+  font-size: 11px;
+  color: var(--muted);
+}
+.oya-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--amber);
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.oya-talk {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.oya-talk-head {
+  padding: 10px 16px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+}
+.oya-messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.oya-msg {
+  display: flex;
+  flex-direction: column;
+  max-width: 75%;
+}
+.oya-msg.user {
+  align-self: flex-end;
+  align-items: flex-end;
+}
+.oya-msg.oya {
+  align-self: flex-start;
+  align-items: flex-start;
+}
+.oya-bubble {
+  white-space: pre-wrap;
+  word-break: break-word;
+  padding: 8px 12px;
+  border-radius: 14px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.oya-msg.user .oya-bubble {
+  background: var(--blue);
+  color: #fff;
+  border-bottom-right-radius: 4px;
+}
+.oya-msg.oya .oya-bubble {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-bottom-left-radius: 4px;
+}
+.oya-msg.notice .oya-bubble {
+  background: var(--amber-bg);
+  color: var(--amber-fg);
+  border-color: transparent;
+  font-size: 13px;
+}
+.oya-msg.error .oya-bubble {
+  color: var(--red-fg);
+}
+.oya-msg.thinking .oya-bubble {
+  color: var(--muted);
+  font-style: italic;
+}
+.oya-meta {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.oya-input {
+  padding: 10px 16px 14px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+.oya-compose {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 6px 6px 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  background: var(--bg);
+}
+.oya-compose:focus-within {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px var(--blue-bg);
+}
+.oya-compose textarea {
+  flex: 1;
+  resize: none;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  padding: 5px 0;
+  max-height: 180px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+}
+.oya-send {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: var(--blue);
+  color: #fff;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    transform 0.1s;
+}
+.oya-send:hover:not(:disabled) {
+  background: var(--blue-fg);
+}
+.oya-send:active:not(:disabled) {
+  transform: scale(0.92);
+}
+.oya-send:disabled {
+  background: var(--sel);
+  color: var(--muted);
+  cursor: default;
+}
+.oya-error {
+  padding: 4px 16px;
+  font-size: 12px;
+  color: var(--red-fg);
+}
+.oya-chat-empty {
+  margin: auto;
+  color: var(--muted);
+  font-size: 13px;
+  text-align: center;
+  padding: 24px;
+}

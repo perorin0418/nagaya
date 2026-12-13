@@ -3,6 +3,7 @@
  *   --mode service（既定）: src/cli/service.ts → dist-service/nagaya-service.cjs
  *   --mode cli:             src/cli/cli.ts     → dist-cli/nagaya-cli.cjs（node-pty を入れない）
  *   --mode box:             src/cli/box.ts     → dist-box/nagaya-box.cjs（宅配ボックスのコマンド。node-pty を入れない）
+ *   --mode oya:             src/cli/oya.ts     → dist-oya/nagaya-oya.cjs（大家デーモン。node-pty を入れない）
  * scripts/build-sea.mjs が、これを Node の実行ファイルに埋め込んで 1 つの実行ファイルにする。
  * nagaya-service では、node-pty のビルド済みの部品の読み込み（lib/utils.js）だけを、実行ファイルの中から取り出すもの
  * （src/cli/native.ts）に差し替える。
@@ -27,7 +28,7 @@ const ptyNative: Plugin = {
 }
 
 export default defineConfig(({ mode }) => {
-  const target = mode === 'cli' || mode === 'box' ? mode : 'service'
+  const target = mode === 'cli' || mode === 'box' || mode === 'oya' ? mode : 'service'
   const name = `nagaya-${target}`
   return {
     resolve: { alias: { '@shared': resolve(import.meta.dirname, 'src/shared') } },

@@ -46,11 +46,23 @@ let status: RemoteStatus
 let editing = false
 /** 合言葉を変える窓を出しているか */
 let changingPassphrase = false
+/** 大家の合言葉を決める窓を出しているか */
+let changingOya = false
+let oya: { enabled: boolean; hasPassphrase: boolean; pending: number; desk: { profile: string; command: string; agent: string } } = {
+  enabled: false,
+  hasPassphrase: false,
+  pending: 0,
+  desk: { profile: 'claude', command: 'claude', agent: 'claude' },
+}
+/** 受付の設定を変える窓を出しているか */
+let changingDesk = false
 let error = ''
 let busy = false
 
 function render(): void {
   if (changingPassphrase) return renderPassphrase()
+  if (changingOya) return renderOyaPassphrase()
+  if (changingDesk) return renderDesk()
   if (editing) return renderForm()
   const pass = h('button', {}, status.hasPassphrase ? '合言葉を変える…' : '合言葉を決める…')
   pass.addEventListener('click', () => {
@@ -73,7 +85,139 @@ function render(): void {
     ...(error ? [h('div', { class: 'error' }, error)] : []),
     ...awsSection(),
     ...localSection(),
+    ...oyaSection(),
   )
+}
+
+/** 大家（docs/oya.md） */
+function oyaSection(): HTMLElement[] {
+  const head = h('h2', {}, '大家（oya）')
+  if (!oya.enabled) return [head, h('p', { class: 'note' }, '大家デーモン（nagaya-oya.exe）が見つからないので、大家は動いていません。')]
+  const pass = h('button', {}, oya.hasPassphrase ? '大家の合言葉を変える…' : '大家の合言葉を決める…')
+  pass.addEventListener('click', () => {
+    changingOya = true
+    error = ''
+    render()
+  })
+  const desk = h('button', {}, '受付の設定を変える…')
+  desk.addEventListener('click', () => {
+    changingDesk = true
+    error = ''
+    render()
+  })
+  const review = h('button', {}, `案を確かめる（${oya.pending} 件）…`)
+  review.disabled = oya.pending === 0
+  review.addEventListener('click', () => api.reviewOya())
+  return [
+    head,
+    h(
+      'dl',
+      {},
+      h('dt', {}, '受付'),
+      h('dd', {}, `koya のプロファイル ${oya.desk.profile} で ${oya.desk.command} を起動`),
+      h('dt', {}, '承認を待つ案'),
+      h('dd', {}, `${oya.pending} 件`),
+      h('dt', {}, 'ほかの PC との依頼'),
+      h('dd', {}, oya.hasPassphrase ? '大家の合言葉を決めてあります' : 'まだ大家の合言葉を決めていません（ほかの PC とやり取りしません）'),
+    ),
+    h('div', { class: 'buttons' }, review, desk, pass),
+  ]
+}
+
+/** 受付セッションの設定（koya のプロファイル・起動するもの・判定ルール） */
+function renderDesk(): void {
+  const profile = h('input', { type: 'text', value: oya.desk.profile, spellcheck: 'false' })
+  const command = h('input', { type: 'text', value: oya.desk.command, spellcheck: 'false' })
+  const agent = h('input', { type: 'text', value: oya.desk.agent, spellcheck: 'false' })
+  const submit = h('button', { type: 'submit', class: 'primary' }, busy ? '変えています…' : '変える')
+  const back = h('button', { type: 'button' }, '戻る')
+  back.addEventListener('click', () => {
+    changingDesk = false
+    error = ''
+    render()
+  })
+  const form = h(
+    'form',
+    {},
+    h('h1', {}, '大家の受付の設定'),
+    h(
+      'p',
+      { class: 'note' },
+      '受付セッションは、koya のコンテナの中で、ここで決めたものを起動します（Claude Code でなくてもよい）。' +
+        '変えると、今ある受付セッションを起動し直します。',
+    ),
+    field('koya のプロファイル', profile, '例: claude'),
+    field('起動するもの', command, '例: claude、codex。コンテナの中で実行するコマンド'),
+    field('判定ルール', agent, '状態の判定に使うルールの名前。ふつうは claude'),
+    ...(error ? [h('div', { class: 'error' }, error)] : []),
+    h('div', { class: 'buttons' }, back, submit),
+  )
+  form.addEventListener('submit', (e) => {
+    e.preventDefault()
+    if (busy) return
+    busy = true
+    error = ''
+    render()
+    void api
+      .setOyaDesk({ profile: profile.value, command: command.value, agent: agent.value })
+      .then((r) => {
+        error = r.error ?? ''
+        if (!r.error) changingDesk = false
+      })
+      .finally(() => {
+        busy = false
+        void refreshOya().then(render)
+      })
+  })
+  root.replaceChildren(form)
+  profile.focus()
+}
+
+/** 大家の合言葉を決める（ほかの PC と依頼をやり取りするときの暗号化の鍵のもと。すべての PC で同じもの） */
+function renderOyaPassphrase(): void {
+  const pp1 = h('input', { type: 'password', autocomplete: 'new-password' })
+  const pp2 = h('input', { type: 'password', autocomplete: 'new-password' })
+  const submit = h('button', { type: 'submit', class: 'primary' }, '決める')
+  const back = h('button', { type: 'button' }, '戻る')
+  back.addEventListener('click', () => {
+    changingOya = false
+    error = ''
+    render()
+  })
+  const form = h(
+    'form',
+    {},
+    h('h1', {}, '大家の合言葉'),
+    h(
+      'p',
+      { class: 'note' },
+      'ほかの PC の大家と依頼をやり取りするときに、この合言葉から作った鍵で暗号化します。すべての PC で同じものにしてください。' +
+        'リモート接続の合言葉とは別のものです。12 文字以上にしてください。',
+    ),
+    field('合言葉', pp1),
+    field('合言葉（もう一度）', pp2),
+    ...(error ? [h('div', { class: 'error' }, error)] : []),
+    h('div', { class: 'buttons' }, back, submit),
+  )
+  form.addEventListener('submit', (e) => {
+    e.preventDefault()
+    if (pp1.value !== pp2.value) {
+      error = '2 つの合言葉が違います'
+      return render()
+    }
+    void api.setOyaPassphrase(pp1.value).then((r) => {
+      error = r.error ?? ''
+      if (!r.error) changingOya = false
+      void refreshOya()
+    })
+  })
+  root.replaceChildren(form)
+  pp1.focus()
+}
+
+async function refreshOya(): Promise<void> {
+  oya = await api.getOyaStatus()
+  if (!editing && !changingPassphrase && !changingOya && !changingDesk && !busy) render()
 }
 
 /** AWS（AppSync Events）を通してつなぐ */
@@ -336,9 +480,12 @@ async function run(f: () => Promise<RemoteStatus>): Promise<void> {
 void api.getRemoteStatus().then((s) => {
   status = s
   render()
+  void refreshOya()
 })
+// 承認を待つ案の数は、窓を開いているあいだ見直す
+setInterval(() => void refreshOya(), 10_000)
 api.onRemoteStatus((s) => {
   status = s
   // 入力中は書き換えない（入れたものが消えないように）
-  if (!editing && !changingPassphrase && !busy && document.activeElement?.id !== 'local-port') render()
+  if (!editing && !changingPassphrase && !changingOya && !changingDesk && !busy && document.activeElement?.id !== 'local-port') render()
 })

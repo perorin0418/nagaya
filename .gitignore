@@ -8,6 +8,7 @@ dist-test2/
 dist-service/
 dist-cli/
 dist-box/
+dist-oya/
 dist-update-test/
 dist-linux/
 build/native/

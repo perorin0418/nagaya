@@ -23,6 +23,9 @@ import {
 import type { RemoteLoginInput } from '@shared/types'
 import icon from '../../resources/icon.png?asset'
 import { createCore } from './core'
+import { siblingOyaExe } from './oya'
+import { OyaTray } from './oyaTray'
+import { PENDING_TITLE } from '../oya/daemon'
 import { dirWebFiles } from './local/server'
 import { configureLog, logFile, logger, logUncaught } from './log'
 import { TRAY_NAME, trayDataDir } from './paths'
@@ -98,6 +101,12 @@ function main(): void {
     webFiles: () => {
       const dir = app.isPackaged ? join(process.resourcesPath, 'web') : join(app.getAppPath(), 'dist-web')
       return existsSync(join(dir, 'index.html')) ? dirWebFiles(dir) : null
+    },
+    // 大家デーモン（配布物では nagaya-tray.exe と同じフォルダーの nagaya-oya.exe。Windows 用だけ同梱）。設定の場所に oya/ があれば動かす
+    oyaExe: app.isPackaged ? siblingOyaExe(process.execPath) : (process.env.NAGAYA_OYA ?? null),
+    // 大家の作業が終わったなどの知らせは、ブラウザに加えて OS の通知でも出す（承認を待つ案はトレイの見張りが出す）
+    onNotify: (n) => {
+      if (n.title !== PENDING_TITLE) oyaTray.toast(n.title, n.body)
     },
     updateStatus: () => updateStatus(),
     // ブラウザから頼まれた更新。ダウンロードには時間がかかるので、始めたことだけをすぐ返す
@@ -289,6 +298,15 @@ function main(): void {
     return 'リモート: 切れています（つなぎ直します）'
   }
 
+  // 大家（docs/oya.md）。Windows では、人がコマンドを打たずに、トレイのメニューと OS の窓で使う
+  const oyaTray = new OyaTray({
+    dataDir: app.getPath('userData'),
+    call: (method, params) => core.controlApi.call(method, params),
+    refresh: () => updateTray(),
+    updateDesk: () => core.updateOyaDesk(),
+    log: (m) => logger('oya').info(m),
+  })
+
   function updateTray(): void {
     if (!tray) return
     const s = remote.status()
@@ -332,6 +350,8 @@ function main(): void {
               : { label: `再起動して nagaya ${latest.version} に更新…`, click: () => void updateAndRestart(latest) },
           ]
         : []),
+      ...oyaTray.menu(),
+      { type: 'separator' },
       { label: '更新を確認…', click: () => void checkUpdateNow() },
       {
         label: 'ルールのフォルダーを開く',
@@ -424,6 +444,29 @@ function main(): void {
       return { status: remote.status(), error: (err as Error).message }
     }
   })
+  ipcMain.handle('oya:status', (e) => (fromSettings(e) ? oyaTray.status() : null))
+  ipcMain.handle('oya:passphrase', (e, passphrase: string) => {
+    if (!fromSettings(e)) return null
+    try {
+      oyaTray.setPassphrase(String(passphrase ?? ''))
+      return {}
+    } catch (err) {
+      return { error: (err as Error).message }
+    }
+  })
+  ipcMain.handle('oya:desk', async (e, d: { profile: string; command: string; agent: string }) => {
+    if (!fromSettings(e)) return null
+    try {
+      await oyaTray.setDesk({ profile: String(d?.profile ?? ''), command: String(d?.command ?? ''), agent: String(d?.agent ?? '') })
+      return {}
+    } catch (err) {
+      return { error: (err as Error).message }
+    }
+  })
+  ipcMain.on('oya:review', (e) => {
+    if (fromSettings(e)) void oyaTray.review()
+  })
+
   ipcMain.on('remote:open-local', (e, url: string) => {
     // 今開いているローカル接続の URL だけを開く
     if (fromSettings(e) && remote.status().local.urls.includes(String(url))) void shell.openExternal(String(url))
@@ -442,6 +485,7 @@ function main(): void {
   app.whenReady().then(() => {
     core.start()
     createTray()
+    oyaTray.start()
     updates.start()
     reportUpdateResult()
     cleanupAfterUpdate()
@@ -454,6 +498,7 @@ function main(): void {
     // トレイの「終了」以外（OS の終了など）で終わるときも、表示は残す
     log.info('終わりの処理をします（before-quit）')
     updates.stop()
+    oyaTray.stop()
     core.shutdown()
   })
 }

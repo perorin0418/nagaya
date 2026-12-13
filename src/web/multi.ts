@@ -76,8 +76,13 @@ export interface MultiEvents {
   rules?(): void
   settings?(pcId: string, d: unknown): void
   clipboard?(text: string): void
-  /** PC からの、利用者に見せる知らせ（更新に失敗したなど） */
-  notice?(pcId: string, message: string, detail: string): void
+  /**
+   * PC からの、利用者に見せる知らせ（更新に失敗したなど）。
+   * notify なら、窓ではなくブラウザの通知で出す知らせ（大家の作業が終わったなど。session はクリックで開くセッション）
+   */
+  notice?(pcId: string, message: string, detail: string, opts?: { notify: boolean; session: string | null }): void
+  /** 大家のチャットが変わった */
+  oyaChat?(pcId: string): void
   /** 主導権の状態が変わったかもしれない（controlState() で確かめる） */
   control?(): void
 }
@@ -255,9 +260,10 @@ export class MultiPc {
           this.emit('rules')
         } else if (name === 'settings') this.emit('settings', id, d)
         else if (name === 'clipboard' && typeof d === 'string') this.emit('clipboard', d)
+        else if (name === 'oya') this.emit('oyaChat', id)
         else if (name === 'notice') {
-          const n = (d ?? {}) as { message?: unknown; detail?: unknown }
-          this.emit('notice', id, String(n.message ?? ''), String(n.detail ?? ''))
+          const n = (d ?? {}) as { message?: unknown; detail?: unknown; notify?: unknown; session?: unknown }
+          this.emit('notice', id, String(n.message ?? ''), String(n.detail ?? ''), { notify: n.notify === true, session: typeof n.session === 'string' ? n.session : null })
         }
       },
       control: (c) => this.onControl(id, c),

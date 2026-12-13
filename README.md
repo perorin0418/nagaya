@@ -244,17 +244,18 @@ AWS に自前のサーバーは置かない。PC からの通信は外向きの 
 
 - **AWS への配置**は [infra/README.md](infra/README.md) の手順で行う（スクリプト1本。ユーザーも作る）
 - **中継機の種類**:
-  - Windows・macOS: タスクトレイ版 `nagaya-tray`（Electron。Windows は zip とインストーラー）
+  - Windows・macOS: タスクトレイ版 `nagaya-tray`（Electron。Windows はリリースの zip。NSIS のインストーラーは、Windows で `npm run dist:win` を打ったときだけ作れる）
   - Linux: 画面のない中継機 `nagaya-service`（Electron を使わない、実行ファイル 1 つ。systemd で常駐させる）。入れ方と使い方は [docs/service.md](docs/service.md)。
     Claude Code を動かしている Linux ホストに直接置けば、SSH を通さずにセッションを動かせる。Linux のデスクトップ向けのタスクトレイ版はない
 - **自動操作（bot）**: 動いている中継機は、同じ PC のプログラムからコマンドで操作できる（セッションの作成・削除、状態の待ち合わせ、入力、画面の読み出しなど）。
   操作のコマンド `nagaya-cli`（Linux・Windows。`nagaya-cli session create ...` など）を使う。[docs/cli.md](docs/cli.md)
+- **大家（oya）**: 受付セッションの Claude Code に「○○しておいて」と頼むと、決めておいたひな形のとおりに作業セッションを作り、スキルを実行させる。決まった時刻の作業（メールの確認など）と、AWS 経由でほかの PC に頼むこともできる。大家デーモン `nagaya-oya` は中継機が動かす。[docs/oya.md](docs/oya.md)
 - **PC の側**: 起動するとタスクトレイに入る（窓は出ない）。初回は「リモート接続の設定」の窓が出るので、サイトの URL・ユーザー名・パスワード・この PC の名前を入れて「ログインしてつなぐ」。
   パスワードは保存しない（ログインで受け取った更新のトークンを、OS の仕組みで暗号化して `remote.json` に置く。30 日で切れる）。
   トレイのメニュー（Windows は左クリックでも出る）: ブラウザで開く・リモート接続の設定・ブラウザからの接続を受け付ける（オン・オフ）・
   ローカル接続（LAN）を開く（オン・オフ。下の「ローカル接続（LAN）」）・更新・ルールのフォルダーを開く・終了
 - **ブラウザの側**: サイトの URL を開いてログインする。画面は以前の PC 版と同じで、すべての操作をブラウザで行える
-  - サイドバーのいちばん上の階層が **PC（中継機）** で、その下にグループとセッションが並ぶ。つながっているすべての PC を同時に見られる（クリックで開閉、右クリックで「この PC に新しいセッション・新しいグループ・アップデートして再起動」）。
+  - サイドバーのいちばん上の階層が **PC（中継機）** で、その下にグループとセッションが並ぶ。つながっているすべての PC を同時に見られる（クリックで開閉、右クリックで「この PC に新しいセッション・新しいグループ・大家の受付セッションを作る・アップデートして再起動」）。
     「アップデートして再起動」は、PC の nagaya に新しい版があって更新できるときだけ押せる（押せない理由を横に出す）。PC が新しい版をダウンロードして起動し直し、自動でつなぎ直す
     （動いているタブのプロセスは終わり、表示は設定に従って残す）。更新できるのは Windows の zip 版で、実行ファイルが nagaya-tray.exe のときだけ。
     一度つながった PC は、切れても「オフライン」として残る（右クリックの「一覧から外す」で消せる）
@@ -290,6 +291,17 @@ AWS に自前のサーバーは置かない。PC からの通信は外向きの 
   - PC で合言葉を変えると、ブラウザ側はすべて入れ直し。ブラウザでログアウトすると、鍵も消える。合言葉を忘れたら、PC で決め直す
   - 暗号化しないもの: ロビーの名乗り（PC の ID・名前・版・ソルト・合言葉の確かめの値）と、メッセージの時刻・大きさ
   - 合言葉の強さが、そのまま守りの強さになる（AWS の側で暗号文を集められると、手元で総当たりを試されるため。鍵を作る計算を重くして遅らせてはいる）
+
+### 大家（受付の Claude Code に頼んで、作業セッションを作らせる）
+
+設計と仕組みは [docs/oya.md](docs/oya.md)。
+
+- **起動**: 中継機（nagaya-tray・nagaya-service）を起動すると、大家デーモン（`nagaya-oya`）も一緒に動く。初めて起動したときに `<設定の場所>/oya/` ができ、「大家」グループに「大家の受付」セッションができる。受付セッションを消してしまったときは、PC の右クリックメニューの「大家の受付セッションを作る」で作り直す
+- **受付で起動するもの**: 既定は koya の `claude` プロファイルで Claude Code。Windows は「リモート接続の設定」の窓の「大家（oya）」、Linux は `nagaya-oya desk` で、プロファイルと起動するもの（Codex など）を変えられる
+- **ひな形を置く**: `oya/templates/<名前>.yaml` に、どのプロファイル・作業ディレクトリ・スキルで作業セッションを作るかを書く（受付の Claude に案を出させてもよい）
+- **頼む**: ブラウザで受付セッションを開くと、チャットの画面が出る（上の「チャット」「端末」で、Claude Code の画面と切り替えられる）。話題ごとにスレッドを分けて書くと、受付の Claude が依頼ファイルを書き、大家デーモンが確かめて作業セッションを作る。作業の進み具合と結果は、同じスレッドに流れ、ブラウザにも通知が出る
+- **承認する**: ひな形と定期の作業は、受付の Claude には案を出させるだけにしてある。Windows はトレイの通知か「大家の案を確かめる…」の窓で、Linux は `nagaya-oya approve <id>` で承認する
+- **ほかの PC に頼む**: すべての PC で同じ「大家の合言葉」を決める（Windows は「リモート接続の設定」の窓の「大家（oya）」、Linux は `nagaya-oya passphrase`）。依頼に宛先の PC を書くと、宅配ボックスのバケット（`oya/`）を通して届く
 
 ### 宅配ボックス（koya とファイルをやり取りする）
 
@@ -494,10 +506,16 @@ src/
     remote/     リモートの中継機（relay.ts: AppSync Events との中継、service.ts: 設定・ログイン・接続）
     local/      ローカル接続（cert.ts: 自己署名証明書、ws.ts: WebSocket の待ち受け、hub.ts: チャンネルの受け渡し、
                 server.ts: https の待ち受けと画面の配信、access.ts: これらと中継機をまとめる）
+    oya.ts      大家デーモンを子プロセスとして動かす（nagaya-service・nagaya-tray で共通）
+    oyaTray.ts  nagaya-tray から大家を使う（案の承認の窓・受付セッションの作り直し・大家の合言葉）
     control/    操作の窓口（同じ PC のプログラムから操作する。protocol.ts: 通り道と合い言葉の確かめ合い、
                 server.ts: 待ち受け、api.ts: 呼べる機能、resolve.ts: 名前でのセッション・タブの指定とキー）
   cli/        1 つの実行ファイルにするもの（service.ts: nagaya-service の入り口、cli.ts: nagaya-cli の入り口、box.ts: nagaya-box の入り口、
-              ctl.ts・ctl-client.ts: 操作のコマンドと窓口につなぐ側、native.ts: 実行ファイルに埋め込んだ部品の取り出し）
+              oya.ts: nagaya-oya の入り口、ctl.ts・ctl-client.ts: 操作のコマンドと窓口につなぐ側、prompt.ts: 端末で聞く、
+              native.ts: 実行ファイルに埋め込んだ部品の取り出し）
+  oya/        大家デーモン（daemon.ts: 依頼の処理・作業の見守り・定期の作業、template.ts: ひな形とコマンドの組み立て、
+              request.ts: 依頼の確かめ、proposals.ts: 案の承認、remote.ts: ほかの PC とのやり取り、setup.ts: oya/ と受付セッションの用意・大家の合言葉、
+              hub.ts: 中継機の窓口につなぐ側、desk.ts: 受付の CLAUDE.md、lock.ts・store.ts・files.ts・time.ts）
   preload/    設定の窓に公開する API（window.nagayaSettings）
   renderer/   React の画面（ブラウザ版で使う）
     src/terminals.ts  タブごとの xterm.js。PC から届く画面と出力を出し、打った文字を PC に送る（React の外で持つ）
@@ -614,6 +632,7 @@ npm run dist:win
 ```
 
 `dist/` に NSIS のインストーラー（`nagaya-tray-<版>-setup.exe`）と zip（`nagaya-tray-<版>-win-x64.zip`）ができる。
+zip と NSIS には、`nagaya-cli.exe`・`nagaya-oya.exe` を `nagaya-tray.exe` と同じフォルダーに入れる。この 2 つは Linux でしか作れないので、Windows で `dist:win` を打つときは、先に Linux で `npm run build:cli`・`npm run build:oya` を打ち、`dist-cli/nagaya-cli.exe`・`dist-oya/nagaya-oya.exe` を置いておく（`dist:win:zip` は、この 2 つも作る）。
 
 Linux から Windows 向けの zip だけを作るには:
 
@@ -632,11 +651,13 @@ arm64 のときは Windows 用は作らない）:
 ```bash
 npm run build:service   # dist-service/nagaya-service-<版>-linux-x64（実行ファイル 1 つ。docs/service.md）
 npm run build:cli       # dist-cli/nagaya-cli-<版>-linux-x64 と nagaya-cli-<版>-win-x64.exe（docs/cli.md）
-npm run build:service-packages   # dist-service/ に rpm と deb（nagaya-service・nagaya-cli・systemd のユニット。nfpm を使う。なければ go install で入れる）
+npm run build:oya       # dist-oya/nagaya-oya-<版>-linux-x64 と nagaya-oya-<版>-win-x64.exe（docs/oya.md）
+npm run build:service-packages   # dist-service/ に rpm と deb（nagaya-service・nagaya-cli・nagaya-oya・systemd のユニット。nfpm を使う。なければ go install で入れる）
 
 # arm64 用
 npm run build:service -- --arch arm64            # dist-service/nagaya-service-<版>-linux-arm64
 npm run build:cli -- --arch arm64                # dist-cli/nagaya-cli-<版>-linux-arm64
+npm run build:oya -- --arch arm64                # dist-oya/nagaya-oya-<版>-linux-arm64
 npm run build:service-packages -- --arch arm64   # dist-service/nagaya-service-<版>-1.aarch64.rpm・nagaya-service_<版>-1_arm64.deb
 ```
 
@@ -650,16 +671,17 @@ nagaya-service には、node-pty の部品と判定ルールも埋め込む。`b
 Linux（x64）で:
 
 ```bash
-npm run build:release            # 速さのために、下の 1・3 を行う
+npm run build:release            # 速さのために、下の 1・4 を行う
 npm run build:release -- --ci    # npm ci を必ず行う
 npm run build:release -- --serial  # Windows 版と Linux 版を順に作る（比べるとき・出力を追いやすくしたいとき）
 ```
 
 1. `package-lock.json` が前に `npm ci` したときと同じなら、`npm ci` を省く（入れたときの SHA-256 を `node_modules/.nagaya-lock-sha256` に置く）
 2. ブラウザ用の画面（`dist-web`）を 1 回だけ作る（Windows 版と nagaya-service の両方が使う）
-3. Windows 版（`dist/nagaya-tray-<版>-win-x64.zip`）と、Linux 版など（`dist-service`・`dist-cli`・`dist-box`。rpm・deb まで。x64 用と arm64 用）を同時に作る
+3. nagaya-cli と nagaya-oya の x64 用を作る（Windows 版の zip と rpm・deb の両方に入れるので、1 回だけ）
+4. Windows 版（`dist/nagaya-tray-<版>-win-x64.zip`）と、Linux 版など（`dist-service`・`dist-cli`・`dist-box`・`dist-oya`。rpm・deb まで。x64 用と arm64 用）を同時に作る
 
-`dist`・`dist-service`・`dist-cli`・`dist-box` は、空にしてから作る。各行の先頭に `[win]`・`[linux]` が付く。
+`dist`・`dist-service`・`dist-cli`・`dist-box`・`dist-oya` は、空にしてから作る。各行の先頭に `[win]`・`[linux]` が付く。
 手元（8 コア、`dohyo` で 6 コアに絞る）では、npm ci を省いて同時に作ると約 5 分、順に作ると約 6.5 分、npm ci も行うとさらに 2 分ほどかかった。
 
 ## 未決事項・制限

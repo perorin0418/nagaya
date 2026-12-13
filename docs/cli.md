@@ -52,6 +52,11 @@ nagaya-cli session rm --label owner=oya
 - `--rm` のセッションは、nagaya を止めたときにプロセスが終わっても消さない（次に起動したときに、中のプロセスがもう一度動く）
 - 期限（`--ttl`）は 15 秒おきに確かめる。期限を過ぎていれば、起動したときにも消す
 
+窓口には、コマンドにしていない操作もある（大家デーモンが使う。[oya.md](oya.md)）。
+
+- `notify`（`title`・`body`・`session`）: ブラウザに通知を出す。nagaya-tray は OS の通知も出す
+- `aws`: 宅配ボックスのバケットを読み書きする一時的な AWS の権限（人のロール）を返す。リモート接続につないでいて、サイトに宅配ボックスがあるときだけ
+
 ## つなぎ方と守り方
 
 - 操作の窓口は、`nagaya-service run` とタスクトレイ版が開く（`nagaya-service login`・`status` などでは開かない）
@@ -68,7 +73,7 @@ nagaya-cli session rm --label owner=oya
 ## 入れ方
 
 - Linux: nagaya-service の rpm・deb に入っている（`/usr/bin/nagaya-cli`）。ファイルを置いて使うなら `nagaya-cli-<版>-linux-x64`（arm64 なら `nagaya-cli-<版>-linux-arm64`）
-- Windows: `nagaya-cli-<版>-win-x64.exe` を好きな場所に置く（`nagaya-cli.exe` などに名前を変えてよい）。既定で、タスクトレイ版の設定の場所（`%APPDATA%\nagaya-tray`）につなぐ
+- Windows: nagaya-tray の zip に、`nagaya-tray.exe` と同じフォルダーの `nagaya-cli.exe` として入っている。単独で使うなら `nagaya-cli-<版>-win-x64.exe` を好きな場所に置く（`nagaya-cli.exe` などに名前を変えてよい）。既定で、タスクトレイ版の設定の場所（`%APPDATA%\nagaya-tray`）につなぐ
 - どちらも中継機は動かさない（node-pty も判定ルールも入っていない）。コマンドは上と同じ
 
 ```powershell

@@ -15,6 +15,10 @@ const api: SettingsApi = {
   openSite: () => ipcRenderer.send('remote:open-site'),
   setLocal: (opts) => ipcRenderer.invoke('remote:local', opts),
   openLocal: (url) => ipcRenderer.send('remote:open-local', url),
+  getOyaStatus: () => ipcRenderer.invoke('oya:status'),
+  setOyaPassphrase: (passphrase) => ipcRenderer.invoke('oya:passphrase', passphrase),
+  reviewOya: () => ipcRenderer.send('oya:review'),
+  setOyaDesk: (d) => ipcRenderer.invoke('oya:desk', d),
   onRemoteStatus: (cb) => {
     const listener = (_e: IpcRendererEvent, s: RemoteStatus): void => cb(s)
     ipcRenderer.on('remote:status', listener)

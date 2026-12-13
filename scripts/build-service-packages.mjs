@@ -26,9 +26,11 @@ if (!NFPM_ARCH[arch]) {
 }
 const exe = join(root, 'dist-service', `nagaya-service-${pkg.version}-linux-${arch}`)
 const cli = join(root, 'dist-cli', `nagaya-cli-${pkg.version}-linux-${arch}`)
+const oya = join(root, 'dist-oya', `nagaya-oya-${pkg.version}-linux-${arch}`)
 for (const [f, cmd] of [
   [exe, 'build:service'],
   [cli, 'build:cli'],
+  [oya, 'build:oya'],
 ]) {
   if (!existsSync(f)) {
     console.error(`先に npm run ${cmd}${arch === 'x64' ? '' : ` -- --arch ${arch}`} で ${f} を作ってください`)
@@ -51,7 +53,8 @@ writeFileSync(
     .replaceAll('${NAGAYA_VERSION}', pkg.version)
     .replaceAll('${NAGAYA_ARCH}', NFPM_ARCH[arch])
     .replaceAll('${NAGAYA_EXE}', exe)
-    .replaceAll('${NAGAYA_CLI}', cli),
+    .replaceAll('${NAGAYA_CLI}', cli)
+    .replaceAll('${NAGAYA_OYA}', oya),
 )
 for (const packager of ['rpm', 'deb']) {
   execFileSync(nfpm, ['package', '--config', config, '--packager', packager, '--target', 'dist-service/'], { cwd: root, stdio: 'inherit' })

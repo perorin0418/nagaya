@@ -17,6 +17,7 @@ import {
 } from '@shared/types'
 import { Board } from './Board'
 import { Dashboard } from './Dashboard'
+import { OyaChat } from './OyaChat'
 import { ExplainPanel } from './ExplainPanel'
 import { FontDialog } from './FontDialog'
 import { PromptDialog } from './PromptDialog'
@@ -80,6 +81,8 @@ export function App() {
   const [popped, setPopped] = useState<Record<string, true>>({})
   /** ダッシュボードを出しているか（端末の上に重ねて出す。保存しない） */
   const [dashboard, setDashboard] = useState(false)
+  /** 受付セッションごとの、チャットと端末のどちらを出しているか */
+  const [deskView, setDeskView] = useState<Record<string, 'chat' | 'term'>>({})
   /** ボード（状態ごとの列にカードを並べる）を出しているか */
   const [board, setBoard] = useState(false)
   /** ボードのカードから端末に来たか（端末の上に「ボードに戻る」を出す） */
@@ -189,6 +192,10 @@ export function App() {
   const selected = sessions.find((s) => s.id === selectedId) ?? null
   const activeTab = (s: SessionConfig): TabConfig => s.tabs.find((t) => t.id === activeTabs[s.id]) ?? s.tabs[0]
   const tab = selected ? activeTab(selected) : null
+  // 大家の受付セッションは、チャットの画面と端末の画面を切り替えられる（既定はチャット）
+  const isDesk = !!selected?.pcId && selected.labels?.owner === 'oya' && selected.labels?.role === 'desk'
+  const deskMode = selected ? (deskView[selected.id] ?? 'chat') : 'chat'
+  const chatShown = isDesk && deskMode === 'chat' && !!api.oyaChatThreads
   const tabId = tab?.id ?? null
   /** 表示しているタブが分割に入っていれば、その並び */
   const view = useMemo(() => {
@@ -600,6 +607,27 @@ export function App() {
                 {tab.command || info?.defaultShell}
               </span>
               <span className="bar-actions">
+                {isDesk && api.oyaChatThreads ? (
+                  <>
+                    <button
+                      className={`tool${deskMode === 'chat' ? ' on' : ''}`}
+                      onClick={() => setDeskView((v) => ({ ...v, [selected.id]: 'chat' }))}
+                      title="大家とチャットで話す"
+                    >
+                      チャット
+                    </button>
+                    <button
+                      className={`tool${deskMode === 'term' ? ' on' : ''}`}
+                      onClick={() => {
+                        setDeskView((v) => ({ ...v, [selected.id]: 'term' }))
+                        terminals.focus(tab.id)
+                      }}
+                      title="受付の Claude Code の画面を出す"
+                    >
+                      端末
+                    </button>
+                  </>
+                ) : null}
                 <button
                   className={`tool${explain ? ' on' : ''}`}
                   onClick={() => setExplain((v) => !v)}
@@ -636,6 +664,7 @@ export function App() {
         ) : null}
         {tab && explain ? <ExplainPanel tab={tab} committed={state} /> : null}
         <div className="terms" ref={termsRef}>
+          {isDesk && selected?.pcId ? <OyaChat pcId={selected.pcId} visible={chatShown} /> : null}
           {sessions.flatMap((s) =>
             s.tabs.map((t) => {
               const shown = s.id === selectedId
