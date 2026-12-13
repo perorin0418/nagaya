@@ -11,14 +11,16 @@
  *   nagaya-service status           ログイン・接続の設定を出す
  *   nagaya-service logout           ログアウトする
  *   nagaya-service install-service  systemd（ユーザー）のユニットを置く
+ *   nagaya-service update-apply     （root で、nagaya-service-update.service から）依頼を受けて新しい版の rpm・deb を入れる
  */
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createCore } from '../main/core'
-import { CLI_NAME, SERVICE_NAME, serviceDataDir } from '../main/paths'
+import { CLI_NAME, serviceDataDir } from '../main/paths'
 import { bundledRulesDir, bundledWebFiles, isSingleExecutable } from './native'
+import { applyUpdate, EXIT_FOR_UPDATE, ServiceUpdater } from './serviceUpdate'
 import type { FetchLike } from '@shared/remote/cognito'
 
 const VERSION = typeof __NAGAYA_VERSION__ === 'string' ? __NAGAYA_VERSION__ : '0.0.0'
@@ -40,6 +42,11 @@ function log(msg: string): void {
   process.stdout.write(`${at} ${msg}\n`)
 }
 
+/** 新しい版が入ったときに呼ぶ（run で、中継機を終わらせるものに差し替える） */
+let onUpdateInstalled = (_version: string): void => undefined
+
+const updater = new ServiceUpdater({ version: VERSION, log, onInstalled: (v) => onUpdateInstalled(v) })
+
 function makeCore(onStatus?: () => void, control = false) {
   return createCore({
     onStatus,
@@ -53,15 +60,9 @@ function makeCore(onStatus?: () => void, control = false) {
     webFiles: () => bundledWebFiles(existsSync(join(here, 'dist-web')) ? join(here, 'dist-web') : join(here, '..', 'dist-web')),
     // nagaya-service には OS の鍵の仕組みがないので、ファイル（中の人だけが読める 600）にそのまま置く
     secrets: { available: () => false, encrypt: (v) => v, decrypt: (v) => v },
-    updateStatus: async () => ({
-      current: VERSION,
-      latest: null,
-      blocker: `${SERVICE_NAME} は、新しい版を入れ直して更新してください`,
-      progress: null,
-    }),
-    updateAndRestart: async () => {
-      throw new Error(`${SERVICE_NAME} は、新しい版を入れ直して更新してください`)
-    },
+    // rpm・deb で入れたものは、root の更新ユニットに依頼して入れ直す（src/cli/serviceUpdate.ts）
+    updateStatus: () => updater.status(),
+    updateAndRestart: () => updater.request(),
   })
 }
 
@@ -221,16 +222,18 @@ function run(): void {
     }, 200)
   }
   let stopping = false
-  const stop = (sig: string): void => {
+  const stop = (why: string, code = 0): void => {
     if (stopping) return
     stopping = true
-    log(`${sig} を受けたので終わります（表示を残し、プロセスを終えます）`)
+    log(`${why}ので終わります（表示を残し、プロセスを終えます）`)
     core.shutdown()
     // 「いなくなった」を送る時間を待ってから終わる
-    setTimeout(() => process.exit(0), 1000)
+    setTimeout(() => process.exit(code), 1000)
   }
-  process.on('SIGINT', () => stop('SIGINT'))
-  process.on('SIGTERM', () => stop('SIGTERM'))
+  process.on('SIGINT', () => stop('SIGINT を受けた'))
+  process.on('SIGTERM', () => stop('SIGTERM を受けた'))
+  // 新しい版が入ったら、0・2 以外で終わり、systemd（Restart=on-failure）に新しい版で起動し直してもらう
+  onUpdateInstalled = (v) => stop(`${v} に更新した`, EXIT_FOR_UPDATE)
 }
 
 function installService(): void {
@@ -282,6 +285,8 @@ function help(): void {
   status           設定を出す
   logout           ログアウトする
   install-service  systemd（ユーザー）のユニットを置く
+  update-apply     （root で。nagaya-service-update.service が動かす）更新の依頼を受けて、
+                   新しい版の rpm・deb を入れる
 
 動いている中継機の操作（セッションの作成・削除、状態の待ち合わせ、入力など）は ${CLI_NAME} を使う。
 
@@ -311,6 +316,9 @@ async function main(): Promise<void> {
       break
     case 'install-service':
       installService()
+      break
+    case 'update-apply':
+      await applyUpdate(VERSION, log)
       break
     case 'help':
     case '--help':

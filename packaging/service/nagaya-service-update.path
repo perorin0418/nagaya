@@ -1,0 +1,12 @@
+# nagaya-service の更新の依頼（ブラウザの「アップデートして再起動」）を見張る。
+# 中継機（ユーザーの権限）が依頼のファイルを置くと、nagaya-service-update.service（root）が新しい版の rpm・deb を入れる。
+# rpm・deb の postinstall が有効にする。
+[Unit]
+Description=nagaya-service の更新の依頼を見張る
+
+[Path]
+PathExists=/var/lib/nagaya-service/update/inbox/request
+Unit=nagaya-service-update.service
+
+[Install]
+WantedBy=multi-user.target

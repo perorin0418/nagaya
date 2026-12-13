@@ -25,6 +25,10 @@ export interface ReleaseInfo {
   url: string
   /** Windows 用の zip（なければ null。再起動して更新するときに使う） */
   winZip: ReleaseAsset | null
+  /** nagaya-service の rpm（なければ null。rpm で入れた nagaya-service を更新するときに使う） */
+  serviceRpm: ReleaseAsset | null
+  /** nagaya-service の deb（なければ null。deb で入れた nagaya-service を更新するときに使う） */
+  serviceDeb: ReleaseAsset | null
 }
 
 export interface ReleaseAsset {
@@ -38,10 +42,9 @@ export interface ReleaseAsset {
 
 const DOWNLOAD_PREFIX = 'https://github.com/perorin0418/nagaya/releases/download/'
 
-/** リリースの添付から、その版の Windows 用の zip（nagaya-tray-<版>-win-x64.zip）を探す */
-export function findWinZip(assets: unknown, version: string): ReleaseAsset | null {
+/** リリースの添付から、名前が name のものを探す（このリポジトリのリリースからのダウンロードで、大きさのあるものだけ） */
+export function findAsset(assets: unknown, name: string): ReleaseAsset | null {
   if (!Array.isArray(assets)) return null
-  const name = `nagaya-tray-${version}-win-x64.zip`
   for (const a of assets) {
     if (!a || typeof a !== 'object') continue
     const r = a as Record<string, unknown>
@@ -54,6 +57,16 @@ export function findWinZip(assets: unknown, version: string): ReleaseAsset | nul
   return null
 }
 
+/** リリースの添付から、その版の Windows 用の zip（nagaya-tray-<版>-win-x64.zip）を探す */
+export function findWinZip(assets: unknown, version: string): ReleaseAsset | null {
+  return findAsset(assets, `nagaya-tray-${version}-win-x64.zip`)
+}
+
+/** nagaya-service の rpm・deb の名前（scripts/build-service-packages.mjs が作るもの） */
+export function servicePackageName(kind: 'rpm' | 'deb', version: string): string {
+  return kind === 'rpm' ? `nagaya-service-${version}-1.x86_64.rpm` : `nagaya-service_${version}-1_amd64.deb`
+}
+
 export function parseRelease(json: unknown): ReleaseInfo | null {
   if (!json || typeof json !== 'object') return null
   const r = json as Record<string, unknown>
@@ -62,5 +75,11 @@ export function parseRelease(json: unknown): ReleaseInfo | null {
   if (!parseVersion(r.tag_name)) return null
   if (!/^https:\/\/github\.com\//.test(r.html_url)) return null
   const version = r.tag_name.trim().replace(/^v/, '')
-  return { version, url: r.html_url, winZip: findWinZip(r.assets, version) }
+  return {
+    version,
+    url: r.html_url,
+    winZip: findWinZip(r.assets, version),
+    serviceRpm: findAsset(r.assets, servicePackageName('rpm', version)),
+    serviceDeb: findAsset(r.assets, servicePackageName('deb', version)),
+  }
 }
