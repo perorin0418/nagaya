@@ -8,24 +8,27 @@
       "state": "blocked",
       "anyOf": [
         "^\\s*❯\\s*\\d+\\.\\s",
-        "Enter to select"
+        "Enter to select",
+        "\\[nagaya:blocked\\]"
       ]
     },
     {
-      "name": "作業中（esc to interrupt）",
+      "name": "作業中（esc to interrupt・nagaya-state の印）",
       "state": "working",
       "anyOf": [
-        "esc to interrupt"
+        "esc to interrupt",
+        "\\[nagaya:working\\]"
       ],
       "ignoreCase": true
     },
     {
-      "name": "入力欄",
+      "name": "入力欄（nagaya-state の印を含む）",
       "state": "idle",
       "anyOf": [
         "^\\s*│\\s*[>❯]",
         "^\\s*[>❯](?:\\s(?!\\s*✔)|$)",
-        "\\? for shortcuts"
+        "\\? for shortcuts",
+        "\\[nagaya:idle\\]"
       ]
     }
   ]

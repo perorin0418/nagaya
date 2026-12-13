@@ -162,14 +162,15 @@ SSH が不意に切れたとき（ssh の終了コードが **255** のとき）
 1. 確認のダイアログが出る（動いているタブのプロセスはすべて終わる）
 2. リリースの `nagaya-tray-<版>-win-x64.zip` をダウンロードする。進み具合はタスクバーとヘルプのメニューに出る。
    ダウンロードしたものは、リリースの大きさと SHA-256（GitHub が出している値）で確かめる
-3. 端末の表示を残して nagaya を終わり、裏で PowerShell のスクリプトが zip を展開して、今の nagaya のフォルダーに上書きする
-4. nagaya が起動し直す。うまくいけば「nagaya x.y.z に更新しました」と通知し、失敗すれば理由とログの場所をダイアログで出す（失敗しても前の版のまま起動する）
+3. 動いている nagaya の中で zip を展開し、今の nagaya のフォルダーのファイルを置き換える（PowerShell などの外のプログラムは使わない）。
+   動いているファイルは名前を「<名前>.nagaya-old」に変えて退け、新しいファイルを同じ名前で置く。途中で失敗したら元に戻し、理由をダイアログで出して、前の版のまま動き続ける
+4. 端末の表示を残して nagaya を終わり、新しい版で起動し直す。うまくいけば「nagaya x.y.z に更新しました」と通知する。退けた「.nagaya-old」は、このときに消す
 
 - 使えるのは、Windows で zip を展開して使っているとき（NSIS でインストールしたときも、フォルダーに書き込めれば使える）。macOS・開発中の起動、nagaya のフォルダーに書き込めないとき、リリースに zip がないときは、リリースのページを開くよう案内する
 - 前の版にしかないファイルは消さない（フォルダーに置いた自分のファイルを消さないように）
 - フォルダーの名前（`nagaya-tray-1.0.0-win-x64` など）は変わらない
-- 展開と上書きのあいだ（数秒〜数十秒）は何も出ない
-- 作業用のファイルは `%TEMP%\nagaya-update\` に置く（うまくいったら消す。失敗したときは `update.log` を残す）
+- 展開と置き換えのあいだ（数秒〜数十秒）は何も出ない
+- 作業用のファイルは `%TEMP%\nagaya-update\` に置く（うまくいったら消す）
 
 ### テーマ
 
@@ -300,6 +301,8 @@ Claude が `nagaya-box drop`・`pickup` を実行し、引換券を写し間違�
 シェルからなら `claude plugin marketplace add perorin0418/nagaya` と `claude plugin install nagaya-box@nagaya`。
 中身は [plugins/nagaya-box/skills/takuhai-box/SKILL.md](plugins/nagaya-box/skills/takuhai-box/SKILL.md)。
 
+同じマーケットプレイスには、状態の判定を確かにする mod `nagaya-state` もある（[判定を確かにする mod](#判定を確かにする-modnagaya-state)）。
+
 ### ローカル接続（LAN）
 
 回線が遅いときなど、インターネット（AWS）を通すと使い物にならない場合のために、同じ LAN のブラウザ（PC・スマホ）から
@@ -351,6 +354,28 @@ PC の nagaya（中継機）に **直接** つなぐ口を開ける。AWS を設
 
 非表示のセッションも判定を続ける。
 
+### 判定を確かにする mod（nagaya-state）
+
+Claude Code に mod（プラグイン）`nagaya-state` を入れると、Claude Code が自分の状態を、ステータスライン（入力欄の下）に `[nagaya:working]`・`[nagaya:idle]`・`[nagaya:blocked]` と書く。
+同梱のルールはこの文字も見るので、画面の見た目だけに頼るより確かに判定できる（「esc to interrupt」が出ていない作業中など）。
+
+```
+/plugin marketplace add perorin0418/nagaya
+/plugin install nagaya-state@nagaya
+```
+
+| 印 | 書くとき |
+|---|---|
+| `[nagaya:working]` | ターンが始まったとき。AskUserQuestion に答えた後 |
+| `[nagaya:idle]` | 起動したとき。ターンが終わったとき（中断・エラーを含む） |
+| `[nagaya:blocked]` | AskUserQuestion の質問に答えるのを待っているとき |
+
+- **許可の確認待ちは印にならない**。確認の画面は Claude Code 自身が描き、mod にはその間を知らせるイベントがない。その間も `[nagaya:working]` のままなので、
+  許可の確認待ちは、これまでどおり画面の選択肢の行で判定する（ルールの順で選択肢が先なので、`blocked` になる）
+- サブエージェントのターンでは印を変えない
+- mod を入れていなくても、これまでどおり画面の見た目で判定する
+- 中身は [plugins/nagaya-state/hooks/register.ts](plugins/nagaya-state/hooks/register.ts)
+
 ### 判定の詳細（デバッグ）
 
 ヘッダーの「判定の詳細」（Ctrl+Shift+D）で、判定に使った行・当たったルール・当たった行（色付き）・確定した状態を表示する。
@@ -369,18 +394,18 @@ herdr の `agent explain` に相当する。
     {
       "name": "選択肢（許可の確認・質問・フォルダーの信頼）",
       "state": "blocked",
-      "anyOf": ["^\\s*❯\\s*\\d+\\.\\s", "Enter to select"]
+      "anyOf": ["^\\s*❯\\s*\\d+\\.\\s", "Enter to select", "\\[nagaya:blocked\\]"]
     },
     {
-      "name": "作業中（esc to interrupt）",
+      "name": "作業中（esc to interrupt・nagaya-state の印）",
       "state": "working",
-      "anyOf": ["esc to interrupt"],
+      "anyOf": ["esc to interrupt", "\\[nagaya:working\\]"],
       "ignoreCase": true
     },
     {
-      "name": "入力欄",
+      "name": "入力欄（nagaya-state の印を含む）",
       "state": "idle",
-      "anyOf": ["^\\s*│\\s*[>❯]", "^\\s*[>❯](?:\\s(?!\\s*✔)|$)", "\\? for shortcuts"]
+      "anyOf": ["^\\s*│\\s*[>❯]", "^\\s*[>❯](?:\\s(?!\\s*✔)|$)", "\\? for shortcuts", "\\[nagaya:idle\\]"]
     }
   ]
 }
