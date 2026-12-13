@@ -1,0 +1,13 @@
+# nagaya-service を新しい版に入れ直す（nagaya-service-update.path から動かす。手で動かさない）。
+# 依頼の中身は ID だけを読み、GitHub の最新のリリースを自分で確かめて、SHA-256 の合った rpm・deb だけを入れる。
+# 結果は /var/lib/nagaya-service/update/result.json に書き、中継機がそれを読んで起動し直す。
+# ログ: journalctl -u nagaya-service-update
+[Unit]
+Description=nagaya-service を新しい版に更新する
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/nagaya-service update-apply
+TimeoutStartSec=15min

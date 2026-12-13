@@ -50,7 +50,7 @@ nagaya-service logout           # ログアウトする
 - 更新のトークンと合言葉は、`remote.json` に **そのまま** 置く（nagaya-service には OS の鍵の仕組みがないため）。ファイルは本人だけが読める（600）。
   この Linux の管理者（root）には読めるので、共有のサーバーでは気をつける
 - `login` は、`--site`・`--user`・`--pc-name` と、環境変数 `NAGAYA_PASSWORD`・`NAGAYA_PASSPHRASE` で、聞かずに進められる
-- 更新は、新しい版のファイルに置き換えて起動し直す（ブラウザの「アップデートして再起動」は、nagaya-service では使えない）
+- 更新は、rpm・deb で入れて systemd で動かしているなら、ブラウザの「アップデートして再起動」でできる（下の「更新する」）。ファイルを置いて使っているなら、新しい版のファイルに置き換えて起動し直す
 - 社内プロキシを通す環境では、プロキシの設定を使わないことに気をつける（直接 443 番に出られる必要がある）
 
 ### ローカル接続だけで使う（AWS なし）
@@ -98,6 +98,20 @@ journalctl --user -u nagaya-service -f # ログを見る
 
 ユニットは、置いた実行ファイルの場所を指す。ファイルを動かしたら、`install-service` をやり直す。
 止めると（`systemctl --user stop nagaya-service`）、動いているセッションのプロセスはすべて終わる（端末の表示は残る）。
+
+## 更新する
+
+rpm・deb で入れて、systemd（`nagaya-service@<ユーザー名>` か `systemctl --user`）で動かしているときは、ブラウザの PC のメニューの「アップデートして再起動」で新しい版に更新できる。
+
+1. 中継機（ユーザーの権限）が、更新の依頼を `/var/lib/nagaya-service/update/inbox/` に置く
+2. `nagaya-service-update.path` が気づき、`nagaya-service-update.service`（root）が、GitHub の最新のリリースの rpm・deb をダウンロードする。大きさと SHA-256 が合ったものだけを `rpm -U`・`dpkg -i` で入れる
+3. 入ったら中継機が終わり、systemd が新しい版で起動し直す。動いているタブのプロセスは終わる（端末の表示は設定に従って残る）
+
+- root の側は、依頼の中身を信用しない。入れるのは、GitHub の最新の正式なリリースで、今の版より新しいものだけ。依頼は同じ PC の誰でも置ける（置けても、最新の版に入れ直して起動し直すことしかできない）
+- root で GitHub（api.github.com・github.com の 443 番）に直接出られる必要がある
+- 更新のログ: `journalctl -u nagaya-service-update`。結果は `/var/lib/nagaya-service/update/result.json`
+- 手で `dnf install`・`apt install` で新しい版を入れたときは、動いている中継機は古い版のまま動き続ける。`systemctl restart` で起動し直す
+- この仕組みのない版（2.3.1 まで）からは、一度だけ手で新しい版を入れる。2.3.1 までの rpm・deb は、入れ直すときに `nagaya-service@` のサービスを止めるので、入れたあとに `systemctl start` で動かし直す
 
 ## 操作する（bot から使う）
 

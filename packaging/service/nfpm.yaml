@@ -24,6 +24,14 @@ contents:
     dst: /usr/lib/systemd/system/nagaya-service@.service
     file_info:
       mode: 0644
+  - src: packaging/service/nagaya-service-update.path
+    dst: /usr/lib/systemd/system/nagaya-service-update.path
+    file_info:
+      mode: 0644
+  - src: packaging/service/nagaya-service-update.service
+    dst: /usr/lib/systemd/system/nagaya-service-update.service
+    file_info:
+      mode: 0644
   - src: packaging/service/nagaya-service.service
     dst: /usr/lib/systemd/user/nagaya-service.service
     file_info:

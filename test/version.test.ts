@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { findWinZip, isNewer, parseRelease, parseVersion } from '../src/shared/version'
+import { findAsset, findWinZip, isNewer, parseRelease, parseVersion, servicePackageName } from '../src/shared/version'
 
 describe('parseVersion（版を読む）', () => {
   it('先頭の v はあってもなくてもよい', () => {
@@ -41,6 +41,8 @@ describe('parseRelease（GitHub の応答を読む）', () => {
       version: '0.4.0',
       url: 'https://github.com/perorin0418/nagaya/releases/tag/v0.4.0',
       winZip: null,
+      serviceRpm: null,
+      serviceDeb: null,
     })
   })
 
@@ -88,5 +90,35 @@ describe('findWinZip（Windows 用の zip を探す）', () => {
       assets: [zip],
     })
     expect(r?.winZip?.name).toBe('nagaya-tray-0.5.0-win-x64.zip')
+  })
+})
+
+describe('nagaya-service の rpm・deb を探す', () => {
+  const asset = (name: string) => ({
+    name,
+    size: 40_000_000,
+    digest: 'sha256:' + 'AB'.repeat(32),
+    browser_download_url: `https://github.com/perorin0418/nagaya/releases/download/v2.3.0/${name}`,
+  })
+
+  it('その版の rpm と deb を見つける', () => {
+    const r = parseRelease({
+      tag_name: 'v2.3.0',
+      html_url: 'https://github.com/perorin0418/nagaya/releases/tag/v2.3.0',
+      assets: [asset('nagaya-service-2.3.0-1.x86_64.rpm'), asset('nagaya-service_2.3.0-1_amd64.deb'), asset('nagaya-service-2.2.0-1.x86_64.rpm')],
+    })
+    expect(r?.serviceRpm?.name).toBe('nagaya-service-2.3.0-1.x86_64.rpm')
+    expect(r?.serviceRpm?.sha256).toBe('ab'.repeat(32))
+    expect(r?.serviceDeb?.name).toBe('nagaya-service_2.3.0-1_amd64.deb')
+  })
+
+  it('名前は build-service-packages.mjs が作るものと同じ', () => {
+    expect(servicePackageName('rpm', '2.3.0')).toBe('nagaya-service-2.3.0-1.x86_64.rpm')
+    expect(servicePackageName('deb', '2.3.0')).toBe('nagaya-service_2.3.0-1_amd64.deb')
+  })
+
+  it('よそからのダウンロードは使わない', () => {
+    const bad = { ...asset('nagaya-service-2.3.0-1.x86_64.rpm'), browser_download_url: 'https://example.com/nagaya-service-2.3.0-1.x86_64.rpm' }
+    expect(findAsset([bad], 'nagaya-service-2.3.0-1.x86_64.rpm')).toBeNull()
   })
 })
