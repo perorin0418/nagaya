@@ -111,7 +111,7 @@ rpm・deb で入れて、systemd（`nagaya-service@<ユーザー名>` か `syste
 - root で GitHub（api.github.com・github.com の 443 番）に直接出られる必要がある
 - 更新のログ: `journalctl -u nagaya-service-update`。結果は `/var/lib/nagaya-service/update/result.json`
 - 手で `dnf install`・`apt install` で新しい版を入れたときは、動いている中継機は古い版のまま動き続ける。`systemctl restart` で起動し直す
-- この仕組みのない版（2.2.0 まで）からは、一度だけ手で新しい版を入れる。2.2.0 までの rpm・deb は、入れ直すときに `nagaya-service@` のサービスを止めるので、入れたあとに `systemctl start` で動かし直す
+- この仕組みのない版（2.3.1 まで）からは、一度だけ手で新しい版を入れる。2.3.1 までの rpm・deb は、入れ直すときに `nagaya-service@` のサービスを止めるので、入れたあとに `systemctl start` で動かし直す
 
 ## 操作する（bot から使う）
 
