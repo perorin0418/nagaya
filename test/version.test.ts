@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { findAsset, findWinZip, isNewer, parseRelease, parseVersion, servicePackageName } from '../src/shared/version'
+import { findAsset, findWinZip, isNewer, parseRelease, parseServicePackageName, parseVersion, servicePackageName } from '../src/shared/version'
 
 describe('parseVersion（版を読む）', () => {
   it('先頭の v はあってもなくてもよい', () => {
@@ -115,6 +115,37 @@ describe('nagaya-service の rpm・deb を探す', () => {
   it('名前は build-service-packages.mjs が作るものと同じ', () => {
     expect(servicePackageName('rpm', '2.3.0')).toBe('nagaya-service-2.3.0-1.x86_64.rpm')
     expect(servicePackageName('deb', '2.3.0')).toBe('nagaya-service_2.3.0-1_amd64.deb')
+  })
+
+  it('arm64 なら arm64 用の rpm と deb を選ぶ', () => {
+    const assets = [
+      asset('nagaya-service-2.3.0-1.x86_64.rpm'),
+      asset('nagaya-service_2.3.0-1_amd64.deb'),
+      asset('nagaya-service-2.3.0-1.aarch64.rpm'),
+      asset('nagaya-service_2.3.0-1_arm64.deb'),
+    ]
+    const json = { tag_name: 'v2.3.0', html_url: 'https://github.com/perorin0418/nagaya/releases/tag/v2.3.0', assets }
+    expect(parseRelease(json, 'arm64')?.serviceRpm?.name).toBe('nagaya-service-2.3.0-1.aarch64.rpm')
+    expect(parseRelease(json, 'arm64')?.serviceDeb?.name).toBe('nagaya-service_2.3.0-1_arm64.deb')
+    expect(parseRelease(json)?.serviceRpm?.name).toBe('nagaya-service-2.3.0-1.x86_64.rpm')
+  })
+
+  it('arm64 用がないリリースでは、arm64 には x64 用を選ばない', () => {
+    const json = {
+      tag_name: 'v2.3.0',
+      html_url: 'https://github.com/perorin0418/nagaya/releases/tag/v2.3.0',
+      assets: [asset('nagaya-service-2.3.0-1.x86_64.rpm'), asset('nagaya-service_2.3.0-1_amd64.deb')],
+    }
+    expect(parseRelease(json, 'arm64')?.serviceRpm).toBeNull()
+    expect(parseRelease(json, 'arm64')?.serviceDeb).toBeNull()
+  })
+
+  it('名前から版を読む（CPU の違う名前は読まない）', () => {
+    expect(parseServicePackageName('nagaya-service-2.3.0-1.aarch64.rpm', 'arm64')).toEqual({ kind: 'rpm', version: '2.3.0' })
+    expect(parseServicePackageName('nagaya-service_2.3.0-1_arm64.deb', 'arm64')).toEqual({ kind: 'deb', version: '2.3.0' })
+    expect(parseServicePackageName('nagaya-service-2.3.0-1.x86_64.rpm', 'arm64')).toBeNull()
+    expect(parseServicePackageName('nagaya-service-2.3.0-1.x86_64.rpm')).toEqual({ kind: 'rpm', version: '2.3.0' })
+    expect(parseServicePackageName('nagaya-service-2.3.0-1.aarch64.rpm')).toBeNull()
   })
 
   it('よそからのダウンロードは使わない', () => {

@@ -67,7 +67,7 @@ nagaya-cli session rm --label owner=oya
 
 ## 入れ方
 
-- Linux: nagaya-service の rpm・deb に入っている（`/usr/bin/nagaya-cli`）。ファイルを置いて使うなら `nagaya-cli-<版>-linux-x64`
+- Linux: nagaya-service の rpm・deb に入っている（`/usr/bin/nagaya-cli`）。ファイルを置いて使うなら `nagaya-cli-<版>-linux-x64`（arm64 なら `nagaya-cli-<版>-linux-arm64`）
 - Windows: `nagaya-cli-<版>-win-x64.exe` を好きな場所に置く（`nagaya-cli.exe` などに名前を変えてよい）。既定で、タスクトレイ版の設定の場所（`%APPDATA%\nagaya-tray`）につなぐ
 - どちらも中継機は動かさない（node-pty も判定ルールも入っていない）。コマンドは上と同じ
 

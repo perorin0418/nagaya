@@ -6,7 +6,7 @@
 
 ## 要るもの
 
-- Linux（x64）で、glibc 2.28 以上（RHEL 8・Ubuntu 20.04・Debian 10 以降）
+- Linux（x64 か arm64）で、glibc 2.28 以上（RHEL 8・Ubuntu 20.04・Debian 10 以降）
 - AWS の側（サイト・ユーザー）ができていること（リポジトリの infra/README.md）
 
 Node や、ビルドの道具は要らない。
@@ -20,13 +20,15 @@ sudo dnf install ./nagaya-service-<版>-1.x86_64.rpm       # RHEL・Fedora 系
 sudo apt install ./nagaya-service_<版>-1_amd64.deb        # Debian・Ubuntu 系
 ```
 
+arm64 の Linux では、`nagaya-service-<版>-1.aarch64.rpm`・`nagaya-service_<版>-1_arm64.deb` を使う。
+
 - `/usr/bin/nagaya-service`・`/usr/bin/nagaya-cli`（動いている中継機を操作するコマンド。[cli.md](cli.md)）と、systemd のユニット 2 つ（下の「常駐させる」）が入る。入れただけでは動かない（どのユーザーで動かすかを決めてから有効にする）
 - パッケージには署名をしていない。新しい rpm（Fedora など）で署名がないと断られたら、`dnf install --nogpgcheck` か `rpm -i --nosignature` で入れる
 - 消すときは `sudo dnf remove nagaya-service`・`sudo apt remove nagaya-service`（動いている `nagaya-service@` のサービスは止める。ユーザーの設定・前回の表示は消さない）
 
 ### ファイルを置いて使う
 
-`nagaya-service-<版>-linux-x64` を好きな場所に置いて、実行できるようにする。
+`nagaya-service-<版>-linux-x64`（arm64 なら `nagaya-service-<版>-linux-arm64`）を好きな場所に置いて、実行できるようにする。
 
 ```bash
 install -m 755 nagaya-service-<版>-linux-x64 ~/.local/bin/nagaya-service

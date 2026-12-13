@@ -59,13 +59,25 @@ describe('localPackageRelease（試すための手元のパッケージ。NAGAYA
       const deb = join(dir, 'nagaya-service_2.4.2-1_amd64.deb')
       writeFileSync(rpm, 'rpm')
       writeFileSync(deb, 'deb')
-      const r = localPackageRelease(rpm)!
+      const r = localPackageRelease(rpm, 'x64')!
       expect(r.version).toBe('2.4.2')
       expect(r.serviceRpm?.localPath).toBe(rpm)
       expect(r.serviceDeb).toBeNull()
       expect(pickPackage(r, 'rpm')).toBe(r.serviceRpm)
       expect(pickPackage(r, 'deb')).toBeNull()
-      expect(localPackageRelease(deb)?.serviceDeb?.localPath).toBe(deb)
+      expect(localPackageRelease(deb, 'x64')?.serviceDeb?.localPath).toBe(deb)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('CPU に合う名前だけを使う', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'nagaya-pkg-'))
+    try {
+      const rpm = join(dir, 'nagaya-service-2.4.2-1.aarch64.rpm')
+      writeFileSync(rpm, 'rpm')
+      expect(localPackageRelease(rpm, 'arm64')?.serviceRpm?.localPath).toBe(rpm)
+      expect(localPackageRelease(rpm, 'x64')).toBeNull()
     } finally {
       rmSync(dir, { recursive: true, force: true })
     }
@@ -73,7 +85,7 @@ describe('localPackageRelease（試すための手元のパッケージ。NAGAYA
 
   it('名前が違う・ファイルがないものは使わない', () => {
     expect(localPackageRelease(undefined)).toBeNull()
-    expect(localPackageRelease('/nonexistent/nagaya-service-2.4.2-1.x86_64.rpm')).toBeNull()
+    expect(localPackageRelease('/nonexistent/nagaya-service-2.4.2-1.x86_64.rpm', 'x64')).toBeNull()
     expect(localPackageRelease('/tmp/other.rpm')).toBeNull()
   })
 })

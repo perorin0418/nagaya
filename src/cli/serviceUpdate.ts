@@ -22,7 +22,7 @@ import { accessSync, closeSync, constants, createWriteStream, existsSync, fstatS
 import { basename, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
-import { isNewer, parseRelease, type ReleaseAsset, type ReleaseInfo } from '@shared/version'
+import { isNewer, parseRelease, parseServicePackageName, type LinuxArch, type ReleaseAsset, type ReleaseInfo } from '@shared/version'
 import { logger } from '../main/log'
 
 export const UPDATE_DIR = '/var/lib/nagaya-service/update'
@@ -88,20 +88,26 @@ export function pickPackage(release: ReleaseInfo, kind: PackageKind): ReleaseAss
 
 /**
  * 試すためのパッケージ（環境変数 NAGAYA_UPDATE_PACKAGE）。あれば、GitHub ではなく、それを最新のリリースとして扱う。
- * 名前は nagaya-service-<版>-1.x86_64.rpm か nagaya-service_<版>-1_amd64.deb（版はそこから読む）。docs/release.md
+ * 名前は、x64 なら nagaya-service-<版>-1.x86_64.rpm か nagaya-service_<版>-1_amd64.deb、
+ * arm64 なら nagaya-service-<版>-1.aarch64.rpm か nagaya-service_<版>-1_arm64.deb（版はそこから読む）。docs/release.md
  * 中継機（ユーザー）と、更新のユニット（root）の両方に、systemctl edit で同じ値を入れる
  */
-export function localPackageRelease(path = process.env.NAGAYA_UPDATE_PACKAGE): ReleaseInfo | null {
+export function localPackageRelease(path = process.env.NAGAYA_UPDATE_PACKAGE, arch = linuxArch()): ReleaseInfo | null {
   if (!path) return null
   const name = basename(path)
-  const m = /^nagaya-service-(\d+\.\d+\.\d+)-1\.x86_64\.rpm$/.exec(name) ?? /^nagaya-service_(\d+\.\d+\.\d+)-1_amd64\.deb$/.exec(name)
+  const m = parseServicePackageName(name, arch)
   if (!m || !existsSync(path)) {
-    logger('update').warn(`NAGAYA_UPDATE_PACKAGE が使えません（名前が nagaya-service の rpm・deb でないか、ファイルがありません）: ${path}`)
+    logger('update').warn(`NAGAYA_UPDATE_PACKAGE が使えません（名前がこの CPU（${arch}）用の nagaya-service の rpm・deb でないか、ファイルがありません）: ${path}`)
     return null
   }
   const asset: ReleaseAsset = { name, url: path, size: statSync(path).size, sha256: null, localPath: path }
-  const rpm = name.endsWith('.rpm')
-  return { version: m[1], url: path, winZip: null, serviceRpm: rpm ? asset : null, serviceDeb: rpm ? null : asset }
+  const rpm = m.kind === 'rpm'
+  return { version: m.version, url: path, winZip: null, serviceRpm: rpm ? asset : null, serviceDeb: rpm ? null : asset }
+}
+
+/** 動いている CPU（rpm・deb を選ぶのに使う。x64 と arm64 のほかは x64 として扱う） */
+export function linuxArch(): LinuxArch {
+  return process.arch === 'arm64' ? 'arm64' : 'x64'
 }
 
 /** 最新のリリース（試すためのパッケージがあれば、それ） */
@@ -128,7 +134,7 @@ export async function fetchLatestRelease(): Promise<ReleaseInfo | null> {
     signal: AbortSignal.timeout(30_000),
   })
   if (!res.ok) throw new Error(`GitHub が ${res.status} を返しました`)
-  return parseRelease(await res.json())
+  return parseRelease(await res.json(), linuxArch())
 }
 
 // ---- 中継機（ユーザー）の側 ----

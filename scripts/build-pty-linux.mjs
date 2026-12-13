@@ -1,8 +1,11 @@
 #!/usr/bin/env node
 // Linux 用の node-pty のビルド済みの部品（pty.node）を、古い glibc（2.28）向けに作る。
 // ビルドした Linux より古い Linux（RHEL 8・Ubuntu 20.04 以降）でも動くように、Zig（pip の ziglang）で glibc の版を指定して作る。
-//   出力: build/native/linux-x64/pty.node
-//   --install を付けると、node_modules/node-pty/build/Release/ にも置く（node で nagaya-service.cjs を直接動かすとき）
+// Zig は CPU の違うものも作れるので、x64 の Linux で arm64 用も作れる（逆も）。
+//   --arch <x64|arm64>  作る CPU（既定は x64）
+//   出力: build/native/linux-<arch>/pty.node
+//   --install を付けると、node_modules/node-pty/build/Release/ にも置く（node で nagaya-service.cjs を直接動かすとき。
+//   動かす機械と同じ CPU のときだけ）
 // 要るもの: python3（pip が使えること）、make。Zig は ~/.cache/nagaya-build/ に入れる
 import { execFileSync } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, rmSync, writeFileSync, chmodSync } from 'node:fs'
@@ -13,11 +16,23 @@ import { fileURLToPath } from 'node:url'
 const GLIBC = '2.28'
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const cache = join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'nagaya-build')
-const out = join(root, 'build', 'native', 'linux-x64', 'pty.node')
+/** Node の CPU の名前 → Zig の CPU の名前 */
+const ZIG_ARCH = { x64: 'x86_64', arm64: 'aarch64' }
+const archArg = process.argv.indexOf('--arch')
+const arch = archArg >= 0 ? process.argv[archArg + 1] : 'x64'
+if (!ZIG_ARCH[arch]) {
+  console.error(`--arch は x64 か arm64 にしてください: ${arch}`)
+  process.exit(2)
+}
+const out = join(root, 'build', 'native', `linux-${arch}`, 'pty.node')
 
-if (process.platform !== 'linux' || process.arch !== 'x64') {
-  console.error('Linux（x64）で動かしてください')
+if (process.platform !== 'linux' || !ZIG_ARCH[process.arch]) {
+  console.error('Linux（x64 か arm64）で動かしてください')
   process.exit(1)
+}
+if (process.argv.includes('--install') && arch !== process.arch) {
+  console.error(`--install は、動かす機械と同じ CPU（${process.arch}）のときだけ使えます`)
+  process.exit(2)
 }
 
 // Zig を用意する（pip の ziglang）
@@ -33,7 +48,7 @@ const bin = join(cache, 'zigbin')
 mkdirSync(bin, { recursive: true })
 for (const [name, tool] of [['zcc', 'cc'], ['zcxx', 'c++']]) {
   const f = join(bin, name)
-  writeFileSync(f, `#!/bin/sh\nexec "${py}" -m ziglang ${tool} -target x86_64-linux-gnu.${GLIBC} "$@"\n`)
+  writeFileSync(f, `#!/bin/sh\nexec "${py}" -m ziglang ${tool} -target ${ZIG_ARCH[arch]}-linux-gnu.${GLIBC} "$@"\n`)
   chmodSync(f, 0o755)
 }
 
@@ -42,8 +57,8 @@ const work = join(cache, 'node-pty-build')
 rmSync(work, { recursive: true, force: true })
 cpSync(join(root, 'node_modules', 'node-pty'), work, { recursive: true, filter: (p) => !p.includes(`${'/'}build${'/'}`) })
 cpSync(join(root, 'node_modules', 'node-addon-api'), join(work, 'node_modules', 'node-addon-api'), { recursive: true })
-console.log(`node-pty を glibc ${GLIBC} 向けにビルドします…`)
-execFileSync('npx', ['--yes', 'node-gyp', 'rebuild'], {
+console.log(`node-pty を glibc ${GLIBC}・${arch} 向けにビルドします…`)
+execFileSync('npx', ['--yes', 'node-gyp', 'rebuild', `--arch=${arch}`], {
   cwd: work,
   stdio: 'inherit',
   env: { ...process.env, CC: join(bin, 'zcc'), CXX: join(bin, 'zcxx'), LINK: join(bin, 'zcxx') },

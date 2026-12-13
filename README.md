@@ -623,19 +623,27 @@ npm run dist:win:zip
 
 （Linux から NSIS も作るには 32 ビット版も含めた wine が要る。作者のコンテナでは wine の中でインストーラーの生成が止まったので、NSIS は Windows で作る）
 
-`nagaya-service` と `nagaya-cli` は Linux（x64）で作る。node-pty には Linux 向けのビルド済みのものがないので、
+`nagaya-service` と `nagaya-cli` は Linux（x64 か arm64）で作る。node-pty には Linux 向けのビルド済みのものがないので、
 古い Linux でも動くよう、Zig（pip の ziglang。`~/.cache/nagaya-build/` に入れる）で glibc 2.28 向けにビルドしたものを使う
-（`scripts/build-pty-linux.mjs`。python3 と make が要る）:
+（`scripts/build-pty-linux.mjs`。python3 と make が要る）。
+既定は x64 用。arm64 用は、末尾に `-- --arch arm64` を付ける（Zig と Node の arm64 用を使うので、x64 の Linux でも作れる。
+arm64 のときは Windows 用は作らない）:
 
 ```bash
 npm run build:service   # dist-service/nagaya-service-<版>-linux-x64（実行ファイル 1 つ。docs/service.md）
 npm run build:cli       # dist-cli/nagaya-cli-<版>-linux-x64 と nagaya-cli-<版>-win-x64.exe（docs/cli.md）
 npm run build:service-packages   # dist-service/ に rpm と deb（nagaya-service・nagaya-cli・systemd のユニット。nfpm を使う。なければ go install で入れる）
+
+# arm64 用
+npm run build:service -- --arch arm64            # dist-service/nagaya-service-<版>-linux-arm64
+npm run build:cli -- --arch arm64                # dist-cli/nagaya-cli-<版>-linux-arm64
+npm run build:service-packages -- --arch arm64   # dist-service/nagaya-service-<版>-1.aarch64.rpm・nagaya-service_<版>-1_arm64.deb
 ```
 
 どれも、Node の公式の実行ファイル（24 系の最新の LTS。nagaya-cli の Windows 用は node.exe）をダウンロードし、
 Node の単一実行ファイル（SEA）の仕組みで、束ねたプログラムを埋め込んで作る（`scripts/build-sea.mjs`）。
-nagaya-service には、node-pty の部品と判定ルールも埋め込む。`build:service`・`build:cli` は、それぞれ出力のフォルダーを空にしてから作る。
+nagaya-service には、node-pty の部品と判定ルールも埋め込む。`build:service`・`build:cli` は、それぞれ出力のフォルダーを空にしてから作る
+（x64 用と arm64 用を続けて作ると、先に作った方が消える。両方を作るなら、下の `build:release` を使う）。
 
 ### リリースに添付するものをまとめて作る
 
@@ -649,7 +657,7 @@ npm run build:release -- --serial  # Windows 版と Linux 版を順に作る（�
 
 1. `package-lock.json` が前に `npm ci` したときと同じなら、`npm ci` を省く（入れたときの SHA-256 を `node_modules/.nagaya-lock-sha256` に置く）
 2. ブラウザ用の画面（`dist-web`）を 1 回だけ作る（Windows 版と nagaya-service の両方が使う）
-3. Windows 版（`dist/nagaya-tray-<版>-win-x64.zip`）と、Linux 版など（`dist-service`・`dist-cli`・`dist-box`。rpm・deb まで）を同時に作る
+3. Windows 版（`dist/nagaya-tray-<版>-win-x64.zip`）と、Linux 版など（`dist-service`・`dist-cli`・`dist-box`。rpm・deb まで。x64 用と arm64 用）を同時に作る
 
 `dist`・`dist-service`・`dist-cli`・`dist-box` は、空にしてから作る。各行の先頭に `[win]`・`[linux]` が付く。
 手元（8 コア、`dohyo` で 6 コアに絞る）では、npm ci を省いて同時に作ると約 5 分、順に作ると約 6.5 分、npm ci も行うとさらに 2 分ほどかかった。

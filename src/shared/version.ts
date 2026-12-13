@@ -64,12 +64,32 @@ export function findWinZip(assets: unknown, version: string): ReleaseAsset | nul
   return findAsset(assets, `nagaya-tray-${version}-win-x64.zip`)
 }
 
-/** nagaya-service の rpm・deb の名前（scripts/build-service-packages.mjs が作るもの） */
-export function servicePackageName(kind: 'rpm' | 'deb', version: string): string {
-  return kind === 'rpm' ? `nagaya-service-${version}-1.x86_64.rpm` : `nagaya-service_${version}-1_amd64.deb`
+/** nagaya-service を作る Linux の CPU（Node の process.arch の名前） */
+export type LinuxArch = 'x64' | 'arm64'
+
+/** CPU ごとの、rpm と deb での呼び名 */
+const PACKAGE_ARCH: Record<LinuxArch, { rpm: string; deb: string }> = {
+  x64: { rpm: 'x86_64', deb: 'amd64' },
+  arm64: { rpm: 'aarch64', deb: 'arm64' },
 }
 
-export function parseRelease(json: unknown): ReleaseInfo | null {
+/** nagaya-service の rpm・deb の名前（scripts/build-service-packages.mjs が作るもの） */
+export function servicePackageName(kind: 'rpm' | 'deb', version: string, arch: LinuxArch = 'x64'): string {
+  const a = PACKAGE_ARCH[arch]
+  return kind === 'rpm' ? `nagaya-service-${version}-1.${a.rpm}.rpm` : `nagaya-service_${version}-1_${a.deb}.deb`
+}
+
+/** rpm・deb の名前から版を読む（その CPU 用の名前でなければ null） */
+export function parseServicePackageName(name: string, arch: LinuxArch = 'x64'): { kind: 'rpm' | 'deb'; version: string } | null {
+  const a = PACKAGE_ARCH[arch]
+  const rpm = new RegExp(`^nagaya-service-(\\d+\\.\\d+\\.\\d+)-1\\.${a.rpm}\\.rpm$`).exec(name)
+  if (rpm) return { kind: 'rpm', version: rpm[1] }
+  const deb = new RegExp(`^nagaya-service_(\\d+\\.\\d+\\.\\d+)-1_${a.deb}\\.deb$`).exec(name)
+  return deb ? { kind: 'deb', version: deb[1] } : null
+}
+
+/** arch は nagaya-service の rpm・deb を選ぶときの CPU（Windows 版は x64 のまま） */
+export function parseRelease(json: unknown, arch: LinuxArch = 'x64'): ReleaseInfo | null {
   if (!json || typeof json !== 'object') return null
   const r = json as Record<string, unknown>
   if (r.draft === true || r.prerelease === true) return null
@@ -81,7 +101,7 @@ export function parseRelease(json: unknown): ReleaseInfo | null {
     version,
     url: r.html_url,
     winZip: findWinZip(r.assets, version),
-    serviceRpm: findAsset(r.assets, servicePackageName('rpm', version)),
-    serviceDeb: findAsset(r.assets, servicePackageName('deb', version)),
+    serviceRpm: findAsset(r.assets, servicePackageName('rpm', version, arch)),
+    serviceDeb: findAsset(r.assets, servicePackageName('deb', version, arch)),
   }
 }

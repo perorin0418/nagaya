@@ -5,7 +5,8 @@
 //   2. ブラウザ用の画面（dist-web）を 1 回だけ作る（Windows 版と nagaya-service の両方が使う）
 //   3. 次の 2 つを同時に進める（--serial なら順に）
 //      - Windows: electron-vite build → electron-builder（dist/nagaya-tray-<版>-win-x64.zip）
-//      - Linux など: nagaya-service → nagaya-cli → nagaya-box → rpm・deb（dist-service・dist-cli・dist-box）
+//      - Linux など: nagaya-service → nagaya-cli → nagaya-box → rpm・deb（dist-service・dist-cli・dist-box）を、
+//        x64 と arm64 のそれぞれで作る（Windows 用の nagaya-cli・nagaya-box は x64 だけ）
 //        （同じ Node のキャッシュ（~/.cache/nagaya-build）を使うので、この中は順に進める）
 //
 // どれかが失敗したら、もう一方も止めて、終了コード 1 で終わる。各行の先頭に [win]・[linux] を付けて出す。
@@ -74,9 +75,9 @@ async function windows() {
 async function linux() {
   for (const target of ['service', 'cli', 'box']) {
     await run('linux', 'npx', ['vite', 'build', '--config', 'vite.sea.config.mts', '--mode', target])
-    await run('linux', 'node', ['scripts/build-sea.mjs', target])
+    for (const arch of ['x64', 'arm64']) await run('linux', 'node', ['scripts/build-sea.mjs', target, '--arch', arch])
   }
-  await run('linux', 'node', ['scripts/build-service-packages.mjs'])
+  for (const arch of ['x64', 'arm64']) await run('linux', 'node', ['scripts/build-service-packages.mjs', '--arch', arch])
 }
 
 try {

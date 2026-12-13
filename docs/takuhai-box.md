@@ -132,8 +132,10 @@ nagaya-box setup <設定の 1 行>                      # 設定をファイル�
 - 進み具合は、標準エラーが端末のときだけ出す（Claude の Bash ツールでは出さない）
 - 受け取るときは別の名前（`.<名前>.nagaya-box-part`）に書き、受け取り終えてから名前を変える。同じ名前のファイルがあれば、`--force` がない限り止める
 - 送り主の名前は、環境変数 `NAGAYA_BOX_FROM`（koya が渡す。なければホスト名）。付帯情報の中なので暗号化される
-- 作り方: `npm run build:box`。Node を中に入れた 1 つの実行ファイルを 2 つ作る。リリースにはこの 2 つを添付する
+- 作り方: `npm run build:box`。Node を中に入れた 1 つの実行ファイルを 2 つ作る。`npm run build:box -- --arch arm64` で Linux arm64 用も作れる。
+  リリースには、この 3 つを添付する
   - `dist-box/nagaya-box-<版>-linux-x64`: Linux x64（glibc 2.28 以上）
+  - `dist-box/nagaya-box-<版>-linux-arm64`: Linux arm64（glibc 2.28 以上）
   - `dist-box/nagaya-box-<版>-win-x64.zip`: Windows x64。中は `nagaya-box.exe` 1 つ（展開して PATH の通った場所に置く）
   - 途中でできる `dist-box/nagaya-box.cjs` も、Node 22 以降があれば `node` で動く（開発中に試すとき用。リリースには添付しない）
 
@@ -173,7 +175,7 @@ nagaya-box setup <設定の 1 行>                      # 設定をファイル�
 ## 決めていないこと
 
 - **koya がコマンドと設定をコンテナへ入れる方法**: koya の側の作業。koya の作りしだい
-- **コマンドの形**: 今は Node を中に入れた実行ファイルの、Linux x64 用と Windows x64 用の 2 つ。arm64 で要るなら足す
+- **コマンドの形**: 今は Node を中に入れた実行ファイルの、Linux x64 用・Linux arm64 用・Windows x64 用の 3 つ
 - **Claude への教え方**: 毎回頼むときに言うか、CLAUDE.md などに書いておくか
 - **届いたことの通知**: 今の案では通知しない（引換券が会話で届くので、それで足りると考えた）
 - **受け取ったら消すか**: 受け取った後も 1 日は残す案にしている。一度で消すと、保存に失敗したときに取り直せないため

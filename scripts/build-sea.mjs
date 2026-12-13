@@ -14,8 +14,11 @@
 //     Windows 用は、nagaya-box.exe を 1 つ入れた zip にする（コマンドの名前を nagaya-box.exe にそろえるため）。
 //     出力: dist-box/nagaya-box-<版>-linux-x64、dist-box/nagaya-box-<版>-win-x64.zip
 //
-// 埋め込みのもとは、埋め込む先と同じ版の Node（Linux 用）で作る。コードキャッシュとスナップショットを使わないので、
-// Windows 用にも使える。
+//   --arch <x64|arm64>  Linux 用の CPU（既定は x64）。arm64 のときは Linux 用だけを作る（Windows 用は作らない）
+//     出力: dist-<service|cli|box>/nagaya-<service|cli|box>-<版>-linux-arm64
+//
+// 埋め込みのもとは、埋め込む先と同じ版の Node（ビルドする機械の CPU 用の Linux 用）で作る。コードキャッシュと
+// スナップショットを使わないので、Windows 用にも、CPU の違う Linux 用にも使える（x64 の Linux で arm64 用を作れる）。
 import { createHash } from 'node:crypto'
 import { crc32, deflateRawSync } from 'node:zlib'
 import { execFileSync } from 'node:child_process'
@@ -39,6 +42,17 @@ if (target !== 'service' && target !== 'cli' && target !== 'box') {
   console.error('使い方: node scripts/build-sea.mjs <service|cli|box>')
   process.exit(2)
 }
+const ARCHES = ['x64', 'arm64']
+const archArg = process.argv.indexOf('--arch')
+const arch = archArg >= 0 ? process.argv[archArg + 1] : 'x64'
+if (!ARCHES.includes(arch)) {
+  console.error(`--arch は x64 か arm64 にしてください: ${arch}`)
+  process.exit(2)
+}
+if (process.platform !== 'linux' || !ARCHES.includes(process.arch)) {
+  console.error('Linux（x64 か arm64）で動かしてください')
+  process.exit(1)
+}
 const name = `nagaya-${target}`
 const out = join(root, `dist-${target}`)
 
@@ -60,12 +74,12 @@ async function latestLts() {
 }
 
 /** Node の公式の Linux 用（bin/node） */
-async function linuxNode(version) {
-  const node = join(cache, `node-${version}-linux-x64`, 'bin', 'node')
+async function linuxNode(version, cpu) {
+  const node = join(cache, `node-${version}-linux-${cpu}`, 'bin', 'node')
   if (existsSync(node)) return node
   mkdirSync(cache, { recursive: true })
-  const file = `node-${version}-linux-x64.tar.xz`
-  console.log(`Node ${version}（Linux 用）をダウンロードします…`)
+  const file = `node-${version}-linux-${cpu}.tar.xz`
+  console.log(`Node ${version}（Linux ${cpu} 用）をダウンロードします…`)
   const tar = join(cache, file)
   writeFileSync(tar, await download(`https://nodejs.org/dist/${version}`, file))
   execFileSync('tar', ['-xJf', tar, '-C', cache])
@@ -152,12 +166,15 @@ function zipOne(fileName, data) {
 }
 
 const version = await latestLts()
-const node = await linuxNode(version)
+/** 埋め込みのもとを作る Node（この機械で動くもの） */
+const node = await linuxNode(version, process.arch)
+/** 埋め込む先の Linux 用の Node */
+const base = arch === process.arch ? node : await linuxNode(version, arch)
 
 if (target === 'service') {
   // node-pty の部品（glibc 2.28 向け）と、判定ルール
-  const pty = join(root, 'build', 'native', 'linux-x64', 'pty.node')
-  if (!existsSync(pty)) execFileSync('node', [join(root, 'scripts', 'build-pty-linux.mjs')], { stdio: 'inherit' })
+  const pty = join(root, 'build', 'native', `linux-${arch}`, 'pty.node')
+  if (!existsSync(pty)) execFileSync('node', [join(root, 'scripts', 'build-pty-linux.mjs'), '--arch', arch], { stdio: 'inherit' })
   const rules = readdirSync(join(root, 'rules'))
     .filter((f) => f.endsWith('.json'))
     .map((f) => ({ name: f, content: readFileSync(join(root, 'rules', f), 'utf8') }))
@@ -174,12 +191,17 @@ if (target === 'service') {
   }
   walk(webDir, '')
   writeFileSync(join(out, 'web.json'), JSON.stringify(web))
-  const exe = join(out, `${name}-${pkg.version}-linux-x64`)
-  inject(node, node, exe, { 'pty.node': pty, 'rules.json': join(out, 'rules.json'), 'web.json': join(out, 'web.json') })
-  console.log(`作りました: dist-service/${exe.split('/').pop()}（Node ${version}・glibc 2.28 以上の Linux x64）`)
+  const exe = join(out, `${name}-${pkg.version}-linux-${arch}`)
+  inject(node, base, exe, { 'pty.node': pty, 'rules.json': join(out, 'rules.json'), 'web.json': join(out, 'web.json') })
+  console.log(`作りました: dist-service/${exe.split('/').pop()}（Node ${version}・glibc 2.28 以上の Linux ${arch}）`)
+} else if (arch !== 'x64') {
+  // Windows 用は x64 だけなので、Linux 用だけを作る
+  const linux = join(out, `${name}-${pkg.version}-linux-${arch}`)
+  inject(node, base, linux)
+  console.log(`作りました: dist-${target}/${linux.split('/').pop()}（Node ${version}）`)
 } else if (target === 'box') {
   const linux = join(out, `${name}-${pkg.version}-linux-x64`)
-  inject(node, node, linux)
+  inject(node, base, linux)
   const exe = join(out, `${name}.exe`)
   inject(node, await winNode(version), exe)
   const zip = join(out, `${name}-${pkg.version}-win-x64.zip`)
@@ -187,7 +209,7 @@ if (target === 'service') {
   console.log(`作りました: dist-box/${linux.split('/').pop()}・${zip.split('/').pop()}（Node ${version}）`)
 } else {
   const linux = join(out, `${name}-${pkg.version}-linux-x64`)
-  inject(node, node, linux)
+  inject(node, base, linux)
   const win = join(out, `${name}-${pkg.version}-win-x64.exe`)
   inject(node, await winNode(version), win)
   console.log(`作りました: dist-cli/${linux.split('/').pop()}・${win.split('/').pop()}（Node ${version}）`)

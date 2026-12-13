@@ -111,7 +111,7 @@ systemd の動く Linux で、rpm（または deb）で入れた候補から、�
 npm version <版> --no-git-tag-version
 git commit -am "<版> にする" && git push
 npm run build:release
-gh release create v<版> --target main --title "nagaya <版>" --notes-file <リリースノート> dist/*.zip dist-service/*-linux-x64 dist-service/*.rpm dist-service/*.deb dist-cli/*-x64* dist-box/*-x64*
+gh release create v<版> --target main --title "nagaya <版>" --notes-file <リリースノート> dist/*.zip dist-service/*-linux-x64 dist-service/*-linux-arm64 dist-service/*.rpm dist-service/*.deb dist-cli/*-x64* dist-cli/*-arm64 dist-box/*-x64* dist-box/*-arm64
 ```
 
 ## ログの場所

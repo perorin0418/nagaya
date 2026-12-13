@@ -1,6 +1,6 @@
 # nagaya-service（画面のない中継機）と nagaya-cli（操作のコマンド）の rpm・deb（scripts/build-service-packages.mjs が作る）
 name: nagaya-service
-arch: amd64
+arch: ${NAGAYA_ARCH}
 platform: linux
 version: ${NAGAYA_VERSION}
 release: 1
