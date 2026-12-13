@@ -89,6 +89,18 @@ describe('HostTerminals（PC の端末）', () => {
     expect(h.t.explain('a')?.state).not.toBe('blocked')
   })
 
+  it('前回の表示を戻した後でも、代替画面（tmux など）の中身は判定する', async () => {
+    const old = Array.from({ length: 200 }, (_, i) => `old line ${i}`).join('\r\n')
+    const h = setup({ a: { data: old, savedAt: 0 } })
+    h.t.sync([tab('a')])
+    await flush()
+    h.t.ptyData('a', '\x1b[?1049h\x1b[HDo you want to make this edit?\r\n❯ 1. Yes')
+    await flush()
+    h.t.tick()
+    expect(h.t.explain('a')?.scanned.length).toBeGreaterThan(0)
+    expect(h.t.state('a')).toBe('blocked')
+  })
+
   it('入力: 動いていれば PTY に渡し、終わっていれば Enter で起動し直す', async () => {
     const h = setup()
     h.t.sync([tab('a')])
