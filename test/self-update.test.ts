@@ -1,10 +1,15 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { spawn, type ChildProcess } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deflateRawSync, crc32 } from 'node:zlib'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { cleanupOldFiles, OLD_SUFFIX, replaceFiles } from '../src/main/selfReplace'
+import * as nodeFs from 'node:fs'
+import { realFs } from '../src/main/realFs'
+import { cleanupOldFiles, OLD_SUFFIX } from '../src/main/selfReplace'
 import { safeJoin, unzip } from '../src/main/unzip'
+
+// テスト自身のファイルの読み書きも asar の扱いのない fs で行う（Electron の中で app.asar を作り、読むため）
+const { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = realFs()
 
 /** テスト用の zip を作る（method 0: 無圧縮、8: deflate。名前が / で終われば フォルダー） */
 function makeZip(entries: { name: string; data?: string; method?: 0 | 8 }[]): Buffer {
@@ -59,6 +64,13 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 
+describe('realFs（asar の扱いのない fs）', () => {
+  it('Electron の中では original-fs、外では node:fs', () => {
+    if (process.versions.electron) expect(realFs()).not.toBe(nodeFs)
+    else expect(realFs()).toBe(nodeFs)
+  })
+})
+
 describe('unzip（外のプログラムを使わずに展開する）', () => {
   it('無圧縮・deflate・フォルダー・空のファイルを展開する', async () => {
     const zip = join(dir, 'a.zip')
@@ -108,48 +120,13 @@ describe('unzip（外のプログラムを使わずに展開する）', () => {
   })
 })
 
-describe('replaceFiles（古いファイルを退けて、新しいファイルを置く）', () => {
-  const put = (base: string, rel: string, text: string): void => {
-    mkdirSync(join(base, rel, '..'), { recursive: true })
-    writeFileSync(join(base, rel), text)
-  }
+const put = (base: string, rel: string, text: string): void => {
+  mkdirSync(join(base, rel, '..'), { recursive: true })
+  writeFileSync(join(base, rel), text)
+}
 
-  it('置き換え、古いものは .nagaya-old に退ける。同じ中身・前の版だけのものはそのまま', () => {
-    const src = join(dir, 'src')
-    const dest = join(dir, 'dest')
-    put(src, 'nagaya-tray.exe', 'v2')
-    put(src, 'resources/app.asar', 'asar-v2')
-    put(src, 'same.dll', 'same')
-    put(src, 'new.txt', 'new')
-    put(dest, 'nagaya-tray.exe', 'v1')
-    put(dest, 'resources/app.asar', 'asar-v1')
-    put(dest, 'same.dll', 'same')
-    put(dest, 'mine.txt', 'mine')
-    const n = replaceFiles(src, dest, ['nagaya-tray.exe', 'resources/app.asar', 'same.dll', 'new.txt'])
-    expect(n).toBe(3)
-    expect(readFileSync(join(dest, 'nagaya-tray.exe'), 'utf8')).toBe('v2')
-    expect(readFileSync(join(dest, 'nagaya-tray.exe' + OLD_SUFFIX), 'utf8')).toBe('v1')
-    expect(readFileSync(join(dest, 'resources', 'app.asar'), 'utf8')).toBe('asar-v2')
-    expect(readFileSync(join(dest, 'new.txt'), 'utf8')).toBe('new')
-    expect(existsSync(join(dest, 'same.dll' + OLD_SUFFIX))).toBe(false)
-    expect(readFileSync(join(dest, 'mine.txt'), 'utf8')).toBe('mine')
-  })
-
-  it('途中で失敗したら、置き換えたものを元に戻す', () => {
-    const src = join(dir, 'src')
-    const dest = join(dir, 'dest')
-    put(src, 'a.txt', 'a2')
-    put(dest, 'a.txt', 'a1')
-    put(dest, 'b.txt', 'b1')
-    // b.txt は src にないので、置くところで失敗する
-    expect(() => replaceFiles(src, dest, ['a.txt', 'b.txt'])).toThrow(/b\.txt/)
-    expect(readFileSync(join(dest, 'a.txt'), 'utf8')).toBe('a1')
-    expect(readFileSync(join(dest, 'b.txt'), 'utf8')).toBe('b1')
-    expect(existsSync(join(dest, 'a.txt' + OLD_SUFFIX))).toBe(false)
-    expect(existsSync(join(dest, 'b.txt' + OLD_SUFFIX))).toBe(false)
-  })
-
-  it('cleanupOldFiles: 下のフォルダーまで .nagaya-old を消す', () => {
+describe('cleanupOldFiles（退けた古いファイルの後始末）', () => {
+  it('下のフォルダーまで .nagaya-old を消す', () => {
     const dest = join(dir, 'dest')
     put(dest, 'a.exe' + OLD_SUFFIX, 'old')
     put(dest, 'resources/app.asar' + OLD_SUFFIX, 'old')
@@ -158,4 +135,121 @@ describe('replaceFiles（古いファイルを退けて、新しいファイル�
     expect(existsSync(join(dest, 'a.exe' + OLD_SUFFIX))).toBe(false)
     expect(readFileSync(join(dest, 'resources', 'app.asar'), 'utf8')).toBe('keep')
   })
+})
+
+/**
+ * 更新役（src/main/updateHelper.cjs）を、本物のプロセスとして動かす。
+ * process.execPath で動かすので、npm test では Node、npm run test:electron では Electron（Node として）で動く
+ */
+describe('updateHelper（nagaya が終わってから置き換える更新役）', () => {
+  const helper = join(__dirname, '..', 'src', 'main', 'updateHelper.cjs')
+
+  /** しばらく動いて終わるプロセス（終わるのを待たれる nagaya の代わり） */
+  function fakeParent(ms: number): ChildProcess {
+    return spawn(process.execPath, ['-e', `setTimeout(() => {}, ${ms})`], { stdio: 'ignore' })
+  }
+
+  /** 起動されたら、ELECTRON_RUN_AS_NODE の値を書くだけの「nagaya」 */
+  function fakeExe(): { exe: string; marker: string } {
+    const marker = join(dir, 'launched.txt')
+    const exe = join(dir, 'fake-nagaya.sh')
+    writeFileSync(exe, `#!/bin/sh\necho "launched ELECTRON_RUN_AS_NODE=$ELECTRON_RUN_AS_NODE" > '${marker}'\n`)
+    chmodSync(exe, 0o755)
+    return { exe, marker }
+  }
+
+  function runHelper(args: Record<string, unknown>): Promise<number | null> {
+    const argsFile = join(dir, 'args.json')
+    writeFileSync(argsFile, JSON.stringify(args))
+    return new Promise((resolve) => {
+      const child = spawn(process.execPath, [helper, argsFile], { stdio: 'ignore' })
+      child.on('exit', (code) => resolve(code))
+    })
+  }
+
+  async function waitFor(file: string, ms = 5000): Promise<void> {
+    const until = Date.now() + ms
+    while (!existsSync(file) && Date.now() < until) await new Promise((r) => setTimeout(r, 50))
+  }
+
+  function setup() {
+    const src = join(dir, 'src')
+    const dest = join(dir, 'dest')
+    put(src, 'nagaya-tray.exe', 'exe-v2')
+    put(src, 'resources/app.asar', 'asar-v2')
+    put(src, 'same.dll', 'same')
+    put(src, 'new.txt', 'new')
+    put(dest, 'nagaya-tray.exe', 'exe-v1')
+    put(dest, 'resources/app.asar', 'asar-v1')
+    put(dest, 'same.dll', 'same')
+    put(dest, 'mine.txt', 'mine')
+    const { exe, marker } = fakeExe()
+    return {
+      src,
+      dest,
+      exe,
+      marker,
+      args: {
+        src,
+        dest,
+        exe,
+        files: ['nagaya-tray.exe', 'resources/app.asar', 'same.dll', 'new.txt'],
+        resultFile: join(dir, 'result.txt'),
+        logFile: join(dir, 'nagaya-tray.log'),
+        startedFile: join(dir, 'started'),
+        version: '9.9.9',
+      },
+    }
+  }
+
+  it('動き始めた印を出し、nagaya が終わるのを待ってから置き換え、nagaya を起動する', async () => {
+    const t = setup()
+    const parent = fakeParent(1500)
+    const started = Date.now()
+    const code = await runHelper({ ...t.args, parentPid: parent.pid })
+    expect(code).toBe(0)
+    expect(Date.now() - started).toBeGreaterThanOrEqual(1000) // 待ってから置き換えた
+    expect(existsSync(t.args.startedFile)).toBe(true)
+    expect(readFileSync(t.args.resultFile, 'utf8')).toBe('ok 9.9.9')
+    expect(readFileSync(join(t.dest, 'nagaya-tray.exe'), 'utf8')).toBe('exe-v2')
+    expect(readFileSync(join(t.dest, 'resources', 'app.asar'), 'utf8')).toBe('asar-v2')
+    expect(readFileSync(join(t.dest, 'new.txt'), 'utf8')).toBe('new')
+    expect(readFileSync(join(t.dest, 'mine.txt'), 'utf8')).toBe('mine')
+    // 退けた古いファイルは消してある
+    expect(existsSync(join(t.dest, 'nagaya-tray.exe' + OLD_SUFFIX))).toBe(false)
+    expect(existsSync(join(t.dest, 'resources', 'app.asar' + OLD_SUFFIX))).toBe(false)
+    // Node として動かす印を外して起動した
+    await waitFor(t.marker)
+    expect(readFileSync(t.marker, 'utf8').trim()).toBe('launched ELECTRON_RUN_AS_NODE=')
+    const log = readFileSync(t.args.logFile, 'utf8')
+    expect(log).toContain('[update-helper] 動き始めました')
+    expect(log).toContain('置き換えました: resources/app.asar')
+    expect(log).toContain('9.9.9 を入れました')
+    expect(log).toContain('nagaya を起動しました')
+  }, 15_000)
+
+  it.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('使われていて置き換えられない間は、待ってやり直す', async () => {
+    const t = setup()
+    // resources を書き込めなくして、app.asar の名前を変えられないようにする（Windows で開いたままの app.asar の代わり）
+    chmodSync(join(t.dest, 'resources'), 0o555)
+    setTimeout(() => chmodSync(join(t.dest, 'resources'), 0o755), 1500)
+    const code = await runHelper({ ...t.args, parentPid: 999999 })
+    expect(code).toBe(0)
+    expect(readFileSync(t.args.resultFile, 'utf8')).toBe('ok 9.9.9')
+    expect(readFileSync(join(t.dest, 'resources', 'app.asar'), 'utf8')).toBe('asar-v2')
+    expect(readFileSync(t.args.logFile, 'utf8')).toMatch(/resources\/app\.asar の名前を変えられませんでした: EACCES。待ってやり直します/)
+  }, 15_000)
+
+  it('置き換えに失敗したら元に戻し、理由を書いて、元の版の nagaya を起動する', async () => {
+    const t = setup()
+    // src にないファイルを置こうとして失敗させる
+    const code = await runHelper({ ...t.args, parentPid: 999999, files: ['nagaya-tray.exe', 'missing.dll'] })
+    expect(code).toBe(0)
+    expect(readFileSync(t.args.resultFile, 'utf8')).toMatch(/^error missing\.dll を置けませんでした（ENOENT/)
+    expect(readFileSync(join(t.dest, 'nagaya-tray.exe'), 'utf8')).toBe('exe-v1')
+    expect(existsSync(join(t.dest, 'nagaya-tray.exe' + OLD_SUFFIX))).toBe(false)
+    await waitFor(t.marker)
+    expect(existsSync(t.marker)).toBe(true)
+    expect(readFileSync(t.args.logFile, 'utf8')).toMatch(/置き換えに失敗しました。置き換えた \d+ ファイルを元に戻します/)
+  }, 15_000)
 })

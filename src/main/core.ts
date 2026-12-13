@@ -12,6 +12,7 @@ import type { ControlEvent } from './control/protocol'
 import { ControlServer } from './control/server'
 import { HostApi, type UpdateStatus } from './host/api'
 import { HostTerminals } from './host/terminals'
+import { logger } from './log'
 import { defaultShell, PtyManager } from './pty'
 import type { WebFiles } from './local/server'
 import { RemoteService, type SecretBox } from './remote/service'
@@ -39,7 +40,7 @@ export interface CoreOptions {
   updateAndRestart(): Promise<{ version: string }>
   /** 操作の窓口（同じ PC のプログラムから操作する通り道）を開くか（既定は開く） */
   control?: boolean
-  /** ログ（操作の窓口を開けなかったなど） */
+  /** ログ（操作の窓口を開けなかったなど）。なければ src/main/log.ts のログ（[core]）に書く */
   log?(msg: string): void
   /** ローカル接続で配るブラウザ用の画面（dist-web）。なければ null */
   webFiles?(): WebFiles | null
@@ -50,7 +51,18 @@ const EXPIRE_CHECK_MS = 15_000
 
 type RemoveReason = 'request' | 'exit' | 'expired' | 'other'
 
+/** 接続の状態の要約（変わったときだけログに書くため） */
+function statusSummary(s: RemoteStatus): string {
+  const l = s.local
+  const local = l.enabled ? `ローカル接続 ${l.running ? `ポート ${l.port}` : `開けていない${l.detail ? `（${l.detail}）` : ''}`}` : 'ローカル接続 閉じている'
+  const remote = !s.loggedIn ? 'ログインなし' : !s.enabled ? '受け付けない' : `${s.connection}${s.detail ? `（${s.detail}）` : ''}`
+  return `リモート ${remote}・${local}`
+}
+
 export function createCore(o: CoreOptions) {
+  const log = logger('core')
+  const remoteLog = logger('remote')
+  const coreLog = (m: string): void => (o.log ? o.log(m) : log.info(m))
   const store = new SessionStore(join(o.dataDir, 'sessions.json'))
   const rules = new RulesLoader(o.bundledRules, join(o.dataDir, 'rules'))
   const screens = new ScreenStore(join(o.dataDir, 'screens'))
@@ -77,6 +89,11 @@ export function createCore(o: CoreOptions) {
       if (sid) emit({ type: 'state', session: sid, tab: id, state })
     },
     onConn: (id, info) => {
+      if (info.status === 'exited' || info.status === 'running') {
+        const t = store.tab(id)
+        const name = t ? `${t.session.name} / ${t.tab.name || t.tab.host || 'ローカル'}（${id}）` : id
+        log.info(info.status === 'running' ? `タブを起動しました: ${name}` : `タブのプロセスが終わりました: ${name}（終了コード ${info.exitCode ?? '不明'}）`)
+      }
       remote.tabChanged(id)
       o.onTabsChanged?.()
       const found = store.tab(id)
@@ -129,6 +146,7 @@ export function createCore(o: CoreOptions) {
     const s = store.get(id)
     if (!s) return
     removeReasons.set(id, reason)
+    log.info(`セッションを消します: ${s.name}（${s.id}、理由 ${reason}）`)
     for (const t of s.tabs) forgetTab(t.id)
     store.remove(id)
   }
@@ -148,7 +166,11 @@ export function createCore(o: CoreOptions) {
       emit({ type: 'session-removed', session: id, name, reason: removeReasons.get(id) ?? 'other' })
       removeReasons.delete(id)
     }
-    for (const [id, name] of next) if (!known.has(id)) emit({ type: 'session-added', session: id, name })
+    for (const [id, name] of next) {
+      if (known.has(id)) continue
+      log.info(`セッションを作りました: ${name}（${id}）`)
+      emit({ type: 'session-added', session: id, name })
+    }
     known = next
   }
 
@@ -178,9 +200,13 @@ export function createCore(o: CoreOptions) {
     version: o.version,
     fetch: o.fetch,
     secrets: o.secrets,
-    onStatus: (s) => o.onStatus?.(s),
+    onStatus: (s) => {
+      const summary = statusSummary(s)
+      if (summary !== lastStatus) remoteLog.info((lastStatus = summary))
+      o.onStatus?.(s)
+    },
     webFiles: () => o.webFiles?.() ?? null,
-    log: (m) => (o.log ?? console.warn)(m),
+    log: (m) => remoteLog.info(m),
     host: {
       layout: () => store.layout(),
       tabStatus: (id) => ({ tab: id, state: terminals.state(id), ...connOf(id) }),
@@ -190,6 +216,9 @@ export function createCore(o: CoreOptions) {
       rpc: (m, a) => api.call(m, a),
     },
   })
+
+  /** 前にログに書いた接続の状態 */
+  let lastStatus = ''
 
   function connOf(id: string) {
     const c = terminals.conn(id)
@@ -206,7 +235,7 @@ export function createCore(o: CoreOptions) {
     subscribe,
     info: () => ({ platform: process.platform, version: o.version }),
   })
-  const control = o.control === false ? null : new ControlServer({ dataDir: o.dataDir, api: controlApi, subscribe, version: o.version, log: (m) => o.log?.(m) })
+  const control = o.control === false ? null : new ControlServer({ dataDir: o.dataDir, api: controlApi, subscribe, version: o.version, log: coreLog })
   let expireTimer: ReturnType<typeof setInterval> | null = null
 
   // セッション一覧が変わったら、端末をそろえてブラウザに知らせる
@@ -226,8 +255,9 @@ export function createCore(o: CoreOptions) {
       if (!keep.has(id)) continue
       try {
         screens.save(id, { data, savedAt })
-      } catch {
+      } catch (e) {
         // 書けなくても終了は止めない
+        log.warn(`端末の表示を残せませんでした（${id}）`, e)
       }
     }
     screens.prune(keep)
@@ -248,8 +278,13 @@ export function createCore(o: CoreOptions) {
     start(): void {
       if (started) return
       started = true
-      terminals.setRules(rules.get())
+      log.info(`動かし始めます（nagaya ${o.version}、設定 ${o.dataDir}、セッション ${store.layout().sessions.length}、タブ ${allTabs().length}）`)
+      const first = rules.get()
+      if (first.errors.length) log.warn(`判定ルールに読めないものがあります:\n${first.errors.join('\n')}`)
+      terminals.setRules(first)
       rules.watch((p) => {
+        log.info(`判定ルールを読み直しました（${p.ruleSets.length} 個）`)
+        if (p.errors.length) log.warn(`判定ルールに読めないものがあります:\n${p.errors.join('\n')}`)
         terminals.setRules(p)
         remote.event('rules', p)
       })
@@ -260,7 +295,7 @@ export function createCore(o: CoreOptions) {
       expireTimer = setInterval(removeExpired, EXPIRE_CHECK_MS)
       if (control) {
         void control.start().then((ok) => {
-          if (ok) o.log?.(`操作の窓口を開きました（${control.path}）`)
+          if (ok) coreLog(`操作の窓口を開きました（${control.path}）`)
         })
       }
     },
@@ -269,6 +304,7 @@ export function createCore(o: CoreOptions) {
     shutdown(): void {
       if (stopped) return
       stopped = true
+      log.info(`終わります（動いているタブ ${terminals.runningCount}）`)
       if (expireTimer) clearInterval(expireTimer)
       control?.stop()
       saveScreens()
@@ -280,6 +316,7 @@ export function createCore(o: CoreOptions) {
 
     /** ブラウザに知らせる（更新に失敗したなど） */
     notice(message: string, detail: string): void {
+      log.info(`ブラウザに知らせます: ${message}（${detail.replace(/\n/g, ' ')}）`)
       remote.event('notice', { message, detail })
     },
 

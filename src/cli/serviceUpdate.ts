@@ -18,11 +18,12 @@
  */
 import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { accessSync, closeSync, constants, createWriteStream, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { accessSync, closeSync, constants, createWriteStream, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { basename, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { isNewer, parseRelease, type ReleaseAsset, type ReleaseInfo } from '@shared/version'
+import { logger } from '../main/log'
 
 export const UPDATE_DIR = '/var/lib/nagaya-service/update'
 export const INBOX_DIR = join(UPDATE_DIR, 'inbox')
@@ -79,10 +80,33 @@ export function parseResult(text: string): UpdateResult | null {
   }
 }
 
-/** そのリリースの、入れ方に合う添付（SHA-256 のないものは使わない） */
+/** そのリリースの、入れ方に合う添付（SHA-256 のないものは使わない。試すための手元のパッケージは除く） */
 export function pickPackage(release: ReleaseInfo, kind: PackageKind): ReleaseAsset | null {
   const asset = kind === 'rpm' ? release.serviceRpm : release.serviceDeb
-  return asset && asset.sha256 ? asset : null
+  return asset && (asset.sha256 || asset.localPath) ? asset : null
+}
+
+/**
+ * 試すためのパッケージ（環境変数 NAGAYA_UPDATE_PACKAGE）。あれば、GitHub ではなく、それを最新のリリースとして扱う。
+ * 名前は nagaya-service-<版>-1.x86_64.rpm か nagaya-service_<版>-1_amd64.deb（版はそこから読む）。docs/release.md
+ * 中継機（ユーザー）と、更新のユニット（root）の両方に、systemctl edit で同じ値を入れる
+ */
+export function localPackageRelease(path = process.env.NAGAYA_UPDATE_PACKAGE): ReleaseInfo | null {
+  if (!path) return null
+  const name = basename(path)
+  const m = /^nagaya-service-(\d+\.\d+\.\d+)-1\.x86_64\.rpm$/.exec(name) ?? /^nagaya-service_(\d+\.\d+\.\d+)-1_amd64\.deb$/.exec(name)
+  if (!m || !existsSync(path)) {
+    logger('update').warn(`NAGAYA_UPDATE_PACKAGE が使えません（名前が nagaya-service の rpm・deb でないか、ファイルがありません）: ${path}`)
+    return null
+  }
+  const asset: ReleaseAsset = { name, url: path, size: statSync(path).size, sha256: null, localPath: path }
+  const rpm = name.endsWith('.rpm')
+  return { version: m[1], url: path, winZip: null, serviceRpm: rpm ? asset : null, serviceDeb: rpm ? null : asset }
+}
+
+/** 最新のリリース（試すためのパッケージがあれば、それ） */
+export async function latestRelease(): Promise<ReleaseInfo | null> {
+  return localPackageRelease() ?? (await fetchLatestRelease())
 }
 
 /** nagaya-service を rpm・deb のどちらで入れたか（どちらでもなければ null） */
@@ -156,9 +180,10 @@ export class ServiceUpdater {
     if (!this.pending && Date.now() - this.lastCheck > RECHECK_MS) {
       this.lastCheck = Date.now()
       try {
-        this.latest = await fetchLatestRelease()
-      } catch {
+        this.latest = await latestRelease()
+      } catch (e) {
         // オフラインなど。前に確かめた結果を使う
+        logger('update').warn('更新を確かめられません', e)
       }
     }
     const latest = this.latest && isNewer(this.latest.version, this.o.version) ? this.latest.version : null
@@ -292,21 +317,32 @@ export async function applyUpdate(current: string, log: (msg: string) => void): 
   try {
     const kind = packageKind()
     if (!kind) return done(false, null, 'nagaya-service を rpm・deb で入れたことを確かめられません')
-    const release = await fetchLatestRelease()
+    const release = await latestRelease()
     if (!release || !isNewer(release.version, current)) return done(false, release?.version ?? null, `最新の版です（${current}）`)
     const asset = pickPackage(release, kind)
     if (!asset) return done(false, release.version, `${release.version} のリリースに、SHA-256 の付いた ${kind} がありません`)
-    log(`${asset.name} をダウンロードします（${Math.round(asset.size / 1024 / 1024)} MB）`)
-    const file = await download(asset)
-    log(`${asset.name} を入れます`)
+    let file: string
+    if (asset.localPath) {
+      log(`試すためのパッケージを使います（NAGAYA_UPDATE_PACKAGE）: ${asset.localPath}`)
+      file = asset.localPath
+    } else {
+      log(`${asset.name} をダウンロードします（${asset.url}、${asset.size} バイト、SHA-256 ${asset.sha256}）`)
+      file = await download(asset)
+    }
     const [cmd, args] = kind === 'rpm' ? ['rpm', ['-U', '--nosignature', file]] : ['dpkg', ['-i', file]]
+    log(`入れます: ${cmd} ${args.join(' ')}`)
     try {
-      execFileSync(cmd, args, { stdio: 'inherit', timeout: 5 * 60_000 })
+      const out = execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 5 * 60_000 })
+      if (out.trim()) log(`${cmd} の出力:\n${out.trim()}`)
+    } catch (e) {
+      const err = e as { stdout?: string; stderr?: string; status?: number }
+      throw new Error(`${cmd} が失敗しました（終了コード ${err.status ?? '不明'}）: ${(err.stderr || err.stdout || (e as Error).message).trim()}`)
     } finally {
-      rmSync(file, { force: true })
+      if (!asset.localPath) rmSync(file, { force: true })
     }
     done(true, release.version, `${release.version} を入れました`)
   } catch (e) {
+    logger('update').error('更新できませんでした', e)
     done(false, null, `更新できませんでした: ${(e as Error).message}`)
   }
 }

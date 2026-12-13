@@ -2,6 +2,9 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, watch, 
 import { join } from 'node:path'
 import { compileRuleSet } from '@shared/detect'
 import type { RuleSetFile, RulesPayload } from '@shared/types'
+import { logger } from './log'
+
+const log = logger('rules')
 
 /**
  * 判定ルールの読み込み。
@@ -72,7 +75,7 @@ export class RulesLoader {
         this.timer = setTimeout(() => onChange(this.reload()), 300)
       })
     } catch (e) {
-      console.error('ルールフォルダーを監視できません', e)
+      log.error(`ルールのフォルダーを監視できません（${this.userDir}）`, e)
     }
   }
 

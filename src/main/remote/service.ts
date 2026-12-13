@@ -18,6 +18,9 @@ import type { EventMessage } from '@shared/remote/protocol'
 import { LocalAccess, localUrls } from '../local/access'
 import type { WebFiles } from '../local/server'
 import { RemoteRelay, type RelayHost } from './relay'
+import { logger } from '../log'
+
+const log = logger('remote')
 
 /** 秘密の文字列を暗号化する仕組み（Electron の safeStorage） */
 export interface SecretBox {
@@ -217,6 +220,7 @@ export class RemoteService {
       ...(passphrase ? { passphrase: this.seal(passphrase), salt: newSalt() } : {}),
     }
     this.save()
+    log.info(`ログインしました（サイト ${siteUrl}、ユーザー ${this.data.username}、PC の名前 ${pcName}）`)
     this.start(tokens)
     // 名前・合言葉が変わったかもしれないので、ローカル接続も開き直す
     if (this.running && this.data.localEnabled) {
@@ -233,6 +237,7 @@ export class RemoteService {
     this.data = { ...this.data, passphrase: this.seal(passphrase), salt: newSalt() }
     this.keyCache = null
     this.save()
+    log.info('通信の暗号化の合言葉を変えました')
     if (this.data.enabled && this.status().loggedIn) this.start()
     if (this.running && this.data.localEnabled) {
       this.stopLocal()
@@ -249,6 +254,7 @@ export class RemoteService {
     this.data.localEnabled = opts.enabled
     if (opts.port !== undefined) this.data.localPort = opts.port
     this.save()
+    log.info(`ローカル接続の設定: ${opts.enabled ? `開く（ポート ${this.data.localPort}）` : '閉じる'}`)
   }
 
   /**
@@ -270,6 +276,7 @@ export class RemoteService {
     this.stop()
     this.data = { ...this.data, enabled: false, refreshToken: '' }
     this.save()
+    log.info('ログアウトしました')
     this.detail = ''
     this.emit()
     return this.status()
@@ -279,6 +286,7 @@ export class RemoteService {
   setEnabled(enabled: boolean): RemoteStatus {
     this.data.enabled = enabled
     this.save()
+    log.info(enabled ? 'ブラウザからの接続を受け付けます' : 'ブラウザからの接続を受け付けません')
     if (enabled && this.status().loggedIn) this.start()
     else this.stop()
     this.emit()
@@ -339,7 +347,7 @@ export class RemoteService {
         key,
         salt: this.data.salt,
         check,
-        log: (m) => (this.deps.log ?? console.warn)(m),
+        log: (m) => (this.deps.log ?? log.info)(`[local] ${m}`),
         onChange: () => {
           if (this.local === local) this.emit()
         },
@@ -353,6 +361,7 @@ export class RemoteService {
       this.localDetail = ''
     } catch (e) {
       if (token !== this.localToken) return
+      log.warn(`ローカル接続を開けません（ポート ${this.data.localPort}）`, e)
       const err = e as NodeJS.ErrnoException
       this.localDetail =
         err.code === 'EADDRINUSE'
@@ -457,7 +466,7 @@ export class RemoteService {
         this.deps.onWatching?.(tabs)
         this.emit()
       },
-      log: (m) => console.warn(`[remote] ${m}`),
+      log: (m) => (this.deps.log ?? log.info)(`[relay] ${m}`),
     })
     this.relay.start()
     client.start()

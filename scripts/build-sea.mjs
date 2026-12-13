@@ -32,6 +32,8 @@ const FUSE = 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2'
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const cache = join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'nagaya-build')
 const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
+// 試すためのパッケージ（scripts/build-update-test.mjs --service）は、版だけを変えて作る
+if (process.env.NAGAYA_BUILD_VERSION) pkg.version = process.env.NAGAYA_BUILD_VERSION
 const target = process.argv[2]
 if (target !== 'service' && target !== 'cli' && target !== 'box') {
   console.error('使い方: node scripts/build-sea.mjs <service|cli|box>')

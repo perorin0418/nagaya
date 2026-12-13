@@ -18,6 +18,7 @@ import { homedir, hostname } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createCore } from '../main/core'
+import { configureLog, logger, logUncaught } from '../main/log'
 import { CLI_NAME, serviceDataDir } from '../main/paths'
 import { bundledRulesDir, bundledWebFiles, isSingleExecutable } from './native'
 import { applyUpdate, EXIT_FOR_UPDATE, ServiceUpdater } from './serviceUpdate'
@@ -37,15 +38,19 @@ const fetchFn: FetchLike = (url, init) =>
     json: () => r.json(),
   }))
 
-function log(msg: string): void {
-  const at = new Date().toISOString().replace('T', ' ').slice(0, 19)
-  process.stdout.write(`${at} ${msg}\n`)
-}
+const serviceLog = logger('service')
+const log = (msg: string): void => serviceLog.info(msg)
+const updateLog = logger('update')
+
+/** ログのファイル（設定の場所の logs/nagaya-service.log） */
+const logPath = (): string => join(dataDir(), 'logs', 'nagaya-service.log')
+/** root で動かす更新のログ（中継機のユーザーからも読める場所） */
+const UPDATE_LOG = '/var/lib/nagaya-service/update/update.log'
 
 /** 新しい版が入ったときに呼ぶ（run で、中継機を終わらせるものに差し替える） */
 let onUpdateInstalled = (_version: string): void => undefined
 
-const updater = new ServiceUpdater({ version: VERSION, log, onInstalled: (v) => onUpdateInstalled(v) })
+const updater = new ServiceUpdater({ version: VERSION, log: (m) => updateLog.info(m), onInstalled: (v) => onUpdateInstalled(v) })
 
 function makeCore(onStatus?: () => void, control = false) {
   return createCore({
@@ -192,16 +197,10 @@ function logout(): void {
 }
 
 function run(): void {
-  let last = ''
-  /** 接続の状態が変わるたびに 1 行出す（systemd のログ用） */
-  const report = (): void => {
-    const s = core.remote.status()
-    const l = s.local
-    const localPart = l.enabled ? `・ローカル接続: ${l.running ? `ポート ${l.port}・ブラウザ ${l.clients}` : l.detail || '開いています…'}` : ''
-    const line = `接続: ${s.loggedIn ? s.connection : 'ログインなし'}${s.detail ? `（${s.detail}）` : ''}${localPart}・見られているタブ ${s.watching}`
-    if (line !== last) log((last = line))
-  }
-  const core = makeCore(report, true)
+  // 落ちる前のエラーを残してから、0・2 以外で終わる（systemd の Restart=on-failure で起動し直す）
+  logUncaught(() => setTimeout(() => process.exit(1), 100))
+  // 接続の状態が変わったときのログは、中継機の本体（src/main/core.ts の [remote]）が書く
+  const core = makeCore(undefined, true)
   const st = core.remote.status()
   if (!st.hasPassphrase || (!st.loggedIn && !st.local.enabled)) {
     console.error('先に nagaya-service login で、ログインと合言葉の設定をしてください。')
@@ -209,7 +208,10 @@ function run(): void {
     process.exit(2)
   }
   if (st.loggedIn && !st.enabled) core.remote.setEnabled(true)
-  log(`nagaya-service ${VERSION} を起動しました（設定: ${dataDir()}）`)
+  log(
+    `nagaya-service ${VERSION} を起動しました（pid ${process.pid}、実行ファイル ${process.execPath}、設定 ${dataDir()}、ログ ${logPath()}` +
+      `${process.env.INVOCATION_ID ? '、systemd から' : ''}）`,
+  )
   core.start()
   if (st.local.enabled) {
     // 開けたら、ブラウザで開く URL を出す
@@ -295,6 +297,10 @@ function help(): void {
 
 async function main(): Promise<void> {
   const [cmd = 'help', ...args] = process.argv.slice(2)
+  // 設定を変えるコマンドと run は、設定の場所のログに書く（run は標準出力にも出し、systemd のジャーナルに入れる）
+  if (['login', 'run', 'passphrase', 'local', 'logout'].includes(cmd)) configureLog({ file: logPath(), echo: cmd === 'run' })
+  // root の更新は、中継機のユーザーからも読める場所に書く（標準出力は nagaya-service-update のジャーナルに入る）
+  if (cmd === 'update-apply') configureLog({ file: process.getuid?.() === 0 ? UPDATE_LOG : null, echo: true })
   switch (cmd) {
     case 'login':
       await login(args)
@@ -318,7 +324,7 @@ async function main(): Promise<void> {
       installService()
       break
     case 'update-apply':
-      await applyUpdate(VERSION, log)
+      await applyUpdate(VERSION, (m) => updateLog.info(m))
       break
     case 'help':
     case '--help':
@@ -339,6 +345,7 @@ async function main(): Promise<void> {
 }
 
 main().catch((e: Error) => {
+  serviceLog.error('失敗しました', e)
   console.error(e.message)
   process.exit(1)
 })

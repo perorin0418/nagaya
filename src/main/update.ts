@@ -1,4 +1,7 @@
 import { isNewer, parseRelease, type ReleaseInfo } from '@shared/version'
+import { logger } from './log'
+
+const log = logger('update')
 
 const LATEST_URL = 'https://api.github.com/repos/perorin0418/nagaya/releases/latest'
 /** 確かめる間隔（6時間） */
@@ -20,6 +23,8 @@ export class UpdateChecker {
     private readonly onNewer: (release: ReleaseInfo) => void,
     /** GitHub に聞くときの fetch（Electron では OS のプロキシに従う net.fetch を渡す） */
     private readonly fetchFn: typeof fetch = (input, init) => fetch(input, init),
+    /** GitHub の代わりに使うリリース（試すための zip。あれば GitHub に聞かない） */
+    private readonly override: () => ReleaseInfo | null = () => null,
   ) {}
 
   start(): void {
@@ -37,19 +42,32 @@ export class UpdateChecker {
   }
 
   async check(): Promise<CheckResult> {
-    let release: ReleaseInfo | null
+    let release: ReleaseInfo | null = this.override()
+    if (release) return this.found(release)
     try {
       const res = await this.fetchFn(LATEST_URL, {
         headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'nagaya' },
         cache: 'no-store',
       })
-      if (!res.ok) return { type: 'error', message: `GitHub が ${res.status} を返しました` }
+      if (!res.ok) {
+        log.warn(`更新を確かめられません: GitHub が ${res.status} を返しました`)
+        return { type: 'error', message: `GitHub が ${res.status} を返しました` }
+      }
       release = parseRelease(await res.json())
     } catch (e) {
       // オフラインなど。次の回にまた確かめる
+      log.warn('更新を確かめられません', e)
       return { type: 'error', message: (e as Error).message }
     }
-    if (!release || !isNewer(release.version, this.current)) return { type: 'latest' }
+    return this.found(release)
+  }
+
+  private found(release: ReleaseInfo | null): CheckResult {
+    if (!release || !isNewer(release.version, this.current)) {
+      log.info(`最新の版です（今 ${this.current}、リリース ${release?.version ?? 'なし'}）`)
+      return { type: 'latest' }
+    }
+    if (this.latest?.version !== release.version) log.info(`新しい版があります: ${release.version}（今 ${this.current}）`)
     this.latest = release
     if (this.notified !== release.version) {
       this.notified = release.version

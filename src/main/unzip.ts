@@ -2,12 +2,16 @@
  * zip を展開する（外のプログラム（PowerShell・tar.exe）を使わない）。
  * 扱うのは、無圧縮（0）と deflate（8）。zip64 も読む。暗号化したものは扱わない。
  * 展開先の外に出る名前（絶対パス・「..」）は断る。CRC-32 と大きさを確かめる。
+ * ファイルの読み書きは、asar の扱いのない fs で行う（src/main/realFs.ts）。
  */
-import { closeSync, createReadStream, createWriteStream, fstatSync, mkdirSync, openSync, readSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve, sep } from 'node:path'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { createInflateRaw, crc32 } from 'node:zlib'
+import { realFs } from './realFs'
+
+// asar の扱いのない fs を使う（Electron の中で app.asar を書き出すため。src/main/realFs.ts）
+const { closeSync, createReadStream, createWriteStream, fstatSync, mkdirSync, openSync, readSync, writeFileSync } = realFs()
 
 interface Entry {
   name: string
