@@ -19,6 +19,7 @@ import { Board } from './Board'
 import { Dashboard } from './Dashboard'
 import { OyaChat } from './OyaChat'
 import { ExplainPanel } from './ExplainPanel'
+import { installFocusGuard } from './focusGuard'
 import { FontDialog } from './FontDialog'
 import { PromptDialog } from './PromptDialog'
 import { SessionDialog, type SessionDialogInitial, type SessionDialogMode, type SessionDialogResult } from './SessionDialog'
@@ -68,6 +69,8 @@ export function App() {
   const visibleRef = useRef<string[]>([])
   /** ダッシュボードを出しているか（出しているあいだは、ウィンドウに戻っても既読にしない） */
   const dashboardRef = useRef(false)
+  /** キーボードの入力先にする端末（ダッシュボード・ボードを出しているあいだは無し） */
+  const focusTabRef = useRef<string | null>(null)
   const termsRef = useRef<HTMLDivElement>(null)
   const [conns, setConns] = useState<Record<string, ConnEvent>>({})
   const [dialog, setDialog] = useState<DialogState>(null)
@@ -211,6 +214,7 @@ export function App() {
   useEffect(() => {
     if (!loaded) return
     dashboardRef.current = dashboard || board
+    focusTabRef.current = dashboard || board ? null : tabId
     if (board) {
       // ボードでは端末を出さないので、画面と出力は送ってもらわない（状態だけで動く）
       visibleRef.current = []
@@ -232,6 +236,15 @@ export function App() {
     if (document.hasFocus()) markRead(ids)
     if (tabId) requestAnimationFrame(() => terminals.focus(tabId))
   }, [selectedId, tabId, visibleKey, loaded, markRead, dashboard, board, allTabIds, panelTab])
+
+  // 端末以外（タブ・ボタンなど）にはフォーカスを渡さない
+  useEffect(
+    () =>
+      installFocusGuard(() => {
+        if (focusTabRef.current) terminals.focus(focusTabRef.current)
+      }),
+    [],
+  )
 
   // PC ごとに、グループとセッションを並べる
   const pcSections = useMemo(

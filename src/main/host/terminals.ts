@@ -414,10 +414,13 @@ export class HostTerminals {
 
   // ---- 判定 ----
 
-  /** 判定に使う行（今の画面のうち、戻した前回の表示の行は空にする） */
+  /**
+   * 判定に使う行（今の画面のうち、戻した前回の表示の行は空にする）。
+   * 前回の表示の境目は通常の画面の行番号なので、代替画面（tmux や全画面のプログラム）では使わない
+   */
   private detectLines(e: Entry): string[] {
     const buf = e.term.buffer.active
-    const floor = e.floor && !e.floor.isDisposed ? e.floor.line : -1
+    const floor = buf.type === 'normal' && e.floor && !e.floor.isDisposed ? e.floor.line : -1
     const out: string[] = []
     for (let i = 0; i < e.term.rows; i++) {
       const y = buf.baseY + i
