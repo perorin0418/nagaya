@@ -1220,6 +1220,9 @@ button.choice.esc {
 .board-col.working > header {
   color: var(--blue-fg);
 }
+.board-col.done .dot {
+  background: var(--text);
+}
 .board-col-name {
   flex: 1;
 }
@@ -1276,6 +1279,9 @@ button.choice.esc {
 }
 .board-card.working {
   border-left-color: var(--blue);
+}
+.board-card.done {
+  border-left-color: var(--text);
 }
 .board-card.unread .board-card-title {
   font-weight: 700;
