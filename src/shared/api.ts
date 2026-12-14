@@ -208,8 +208,8 @@ export interface NagayaApi {
   showAppMenu(): void
   /** 宅配ボックスの窓を出す（サイトに宅配ボックスがないとき・PC 版では無い） */
   openBox?: () => void
-  /** 音声入力の窓を出す・閉じる（PC 版では無い） */
-  toggleVoice?: () => void
+  /** 音声入力の欄を、サイドバーの置き場に付ける。返す関数で外す（PC 版では無い） */
+  mountVoice?: (host: HTMLElement) => () => void
   /** サイドバーに出す PC（中継機）の一覧 */
   pcs(): PcView[]
   onPcsChanged(cb: (pcs: PcView[]) => void): () => void

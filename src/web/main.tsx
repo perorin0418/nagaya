@@ -26,7 +26,7 @@ import { browserKeyStore } from './keystore'
 import { LocalClient, localWsUrl } from './local'
 import { MultiPc } from './multi'
 import { showUnlock } from './unlock'
-import { voiceToggler } from './voice'
+import { voiceMounter } from './voice'
 
 const root = document.getElementById('root')!
 
@@ -122,7 +122,7 @@ async function boot(): Promise<void> {
     local,
     // サイドバーのボタンからは、引換券なしで開く（undefined のままなら、ボタンを出さない）
     openBox: openBox && (() => openBox()),
-    toggleVoice: voiceToggler(s3 ? s3KeytermStore(s3) : undefined),
+    mountVoice: voiceMounter(s3 ? s3KeytermStore(s3) : undefined),
   })
   // ブラウザのタブが隠れている（後ろのタブ・最小化）あいだは、画面と出力を止める
   const syncVisibility = (): void => m.setPaused(document.visibilityState === 'hidden')
