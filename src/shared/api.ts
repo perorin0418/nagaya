@@ -183,6 +183,8 @@ export interface NagayaApi {
   showAppMenu(): void
   /** 宅配ボックスの窓を出す（サイトに宅配ボックスがないとき・PC 版では無い） */
   openBox?: () => void
+  /** 音声入力の窓を出す・閉じる（PC 版では無い） */
+  toggleVoice?: () => void
   /** サイドバーに出す PC（中継機）の一覧 */
   pcs(): PcView[]
   onPcsChanged(cb: (pcs: PcView[]) => void): () => void

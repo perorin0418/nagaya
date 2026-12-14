@@ -241,10 +241,14 @@ export class S3Client {
     throw new AwsError(res.status, code, `S3: ${code}${xmlValue(xml, 'Message') ? `（${xmlValue(xml, 'Message')}）` : ''}`)
   }
 
-  /** 置く。ifNoneMatch なら、同じ名前のものがあれば失敗する（412） */
-  async put(key: string, body: Uint8Array, opts: { ifNoneMatch?: boolean } = {}): Promise<void> {
-    const headers: Record<string, string> = { 'content-type': 'application/octet-stream' }
+  /**
+   * 置く。ifNoneMatch なら、同じ名前のものがあれば失敗する（412）。
+   * cacheControl は、取るときに返してもらう Cache-Control（書き換えるものは 'no-cache' にして、ブラウザに古いものを使わせない）
+   */
+  async put(key: string, body: Uint8Array, opts: { ifNoneMatch?: boolean; contentType?: string; cacheControl?: string } = {}): Promise<void> {
+    const headers: Record<string, string> = { 'content-type': opts.contentType ?? 'application/octet-stream' }
     if (opts.ifNoneMatch) headers['if-none-match'] = '*'
+    if (opts.cacheControl) headers['cache-control'] = opts.cacheControl
     await this.send('PUT', this.url(key), headers, body)
   }
 

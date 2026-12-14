@@ -4,7 +4,8 @@
  * PC の nagaya が LAN に配った画面（ローカル接続。config.json が { local: true }）なら、ログインせずに、
  * その PC の /ws に WebSocket で直接つなぐ（AWS を通さない）。
  * サイドバーのいちばん上の階層が PC になる。
- * 幅が狭い画面（スマホ）では、下にキーの列を出す
+ * 幅が狭い画面（スマホ）では、下にキーの列を出す。
+ * 音声入力（voice.ts）は、ブラウザ版だけのもの
  */
 import '@xterm/xterm/css/xterm.css'
 import '../renderer/src/styles.css'
@@ -13,6 +14,7 @@ import { credentialsFor, CredentialKeeper, realFetch, S3Client } from '@shared/b
 import { EventsClient, type ConnectionState, type WebSocketCtor } from '@shared/remote/appsync'
 import { isLocalSiteConfig } from '@shared/remote/local'
 import { parseSiteConfig, type SiteConfig } from '@shared/remote/site'
+import { s3KeytermStore } from '@shared/voiceStore'
 import { terminals } from '../renderer/src/terminals'
 import '../renderer/src/termTheme' // テーマを先に当てる
 import { createRemoteApi } from './api'
@@ -24,6 +26,7 @@ import { browserKeyStore } from './keystore'
 import { LocalClient, localWsUrl } from './local'
 import { MultiPc } from './multi'
 import { showUnlock } from './unlock'
+import { voiceToggler } from './voice'
 
 const root = document.getElementById('root')!
 
@@ -104,6 +107,7 @@ async function boot(): Promise<void> {
     clipboardWrite: (text) => void navigator.clipboard?.writeText(text).catch(() => undefined),
     clipboardRead: async () => (await navigator.clipboard?.readText().catch(() => '')) ?? '',
   })
+  const s3 = boxS3(site, keeper)
   window.nagaya = createRemoteApi({
     multi,
     logout: () => {
@@ -113,7 +117,8 @@ async function boot(): Promise<void> {
     },
     unlock: () => showUnlock(m),
     local,
-    openBox: boxOpener(site, keeper),
+    openBox: s3 ? () => showBox(s3()) : undefined,
+    toggleVoice: voiceToggler(s3 ? s3KeytermStore(s3) : undefined),
   })
   // ブラウザのタブが隠れている（後ろのタブ・最小化）あいだは、画面と出力を止める
   const syncVisibility = (): void => m.setPaused(document.visibilityState === 'hidden')
@@ -130,20 +135,21 @@ async function boot(): Promise<void> {
   addKeyBar()
 }
 
-/** 宅配ボックスの窓を開く関数（サイトに宅配ボックスがないとき・ローカル接続のときは undefined） */
-function boxOpener(site: SiteConfig | 'local', keeper: Awaited<ReturnType<typeof resume>>): (() => void) | undefined {
+/**
+ * 宅配ボックスのバケットを読み書きする S3Client を作る関数（初めて使うときに作る）。
+ * サイトに宅配ボックスがないとき・ローカル接続のときは undefined
+ */
+function boxS3(site: SiteConfig | 'local', keeper: Awaited<ReturnType<typeof resume>>): (() => S3Client) | undefined {
   if (site === 'local' || !site.box || !keeper) return undefined
   const box = site.box
   let s3: S3Client | null = null
-  return () => {
-    s3 ??= new S3Client(
+  return () =>
+    (s3 ??= new S3Client(
       { region: site.region, bucket: box.bucket },
       new CredentialKeeper(async () =>
         credentialsFor({ region: site.region, identityPoolId: box.identityPoolId, userPoolId: site.userPoolId }, realFetch, await keeper.getToken()),
       ),
-    )
-    showBox(s3)
-  }
+    ))
 }
 
 /** スマホ用のキーの列（ソフトウェアキーボードにないキー） */

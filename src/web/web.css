@@ -578,3 +578,184 @@ body.box-window {
 .bw-del:hover {
   background: var(--hover);
 }
+
+/* ---- 音声入力（voice.ts）: 右下に浮かぶ窓。端末を隠しすぎないよう小さくする ---- */
+.voice-panel {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 30;
+  width: min(360px, calc(100vw - 32px));
+  max-height: calc(100% - 32px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+  font-size: 13px;
+}
+.voice-panel[hidden] {
+  display: none;
+}
+.voice-panel.listening {
+  border-color: var(--red-fg);
+}
+.voice-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.voice-head h2 {
+  margin: 0;
+  font-size: 14px;
+}
+.voice-close {
+  border: none;
+  background: transparent;
+  color: var(--text2);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+.voice-close:hover {
+  background: var(--hover);
+}
+.voice-row {
+  display: flex;
+  gap: 8px;
+}
+.voice-model {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 6px;
+}
+.voice-panel button:not(.voice-close) {
+  border: 1px solid var(--border);
+  background: transparent;
+  border-radius: 6px;
+  padding: 6px 14px;
+  cursor: pointer;
+}
+.voice-panel button.primary {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #fff;
+}
+.voice-panel button.voice-toggle {
+  min-width: 96px;
+}
+.voice-panel button.voice-toggle.listening {
+  background: var(--red-fg);
+  border-color: var(--red-fg);
+}
+.voice-progress {
+  width: 100%;
+  height: 6px;
+  accent-color: var(--blue);
+}
+.voice-progress[hidden] {
+  display: none;
+}
+.voice-status,
+.voice-dev-note {
+  color: var(--text2);
+  font-size: 12px;
+}
+.voice-status:empty,
+.voice-panel .error:empty,
+.voice-partial:empty,
+.voice-dev-line:empty {
+  display: none;
+}
+.voice-partial {
+  min-height: 1.5em;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text2);
+  font-style: italic;
+  word-break: break-all;
+}
+.voice-panel .error {
+  color: var(--red-fg);
+  font-size: 12px;
+}
+.voice-options {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 12px;
+}
+.voice-options label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.voice-dev {
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.voice-dev summary {
+  cursor: pointer;
+  color: var(--text2);
+  font-size: 12px;
+}
+.voice-dev[open] > :not(summary) {
+  margin-top: 6px;
+}
+.voice-dev-line {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.voice-script {
+  margin: 0;
+  padding: 6px 8px;
+  max-height: 10em;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  font: inherit;
+  font-size: 12px;
+  background: var(--bg);
+  border-radius: 6px;
+}
+/* スマホ: 下のキーの列の上に出す */
+@media (max-width: 720px), (pointer: coarse) {
+  body.has-key-bar .voice-panel {
+    bottom: 52px;
+    max-height: calc(100% - 68px);
+  }
+}
+.voice-terms {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  font: inherit;
+  font-size: 12px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+.voice-dev-row {
+  display: flex;
+  gap: 8px;
+}
+.voice-dev-row button[hidden] {
+  display: none;
+}

@@ -548,6 +548,17 @@ class TerminalManager {
     if (this.lastFocused && this.entries.has(this.lastFocused)) this.input(this.lastFocused, data)
   }
 
+  /**
+   * 最後にキーボードの入力先になったタブに、貼り付けとして送る（音声入力の確定した文）。
+   * 端末がブラケットペーストを受け付けていれば、その形で送る。送り先が無ければ false
+   */
+  pasteToFocused(text: string): boolean {
+    const e = this.lastFocused ? this.entries.get(this.lastFocused) : undefined
+    if (!e || !text) return false
+    e.term.paste(text)
+    return true
+  }
+
   /** 矢印キーなどの形（端末のモードに合わせる） */
   cursorKey(name: 'up' | 'down' | 'left' | 'right'): string {
     const e = this.lastFocused ? this.entries.get(this.lastFocused) : undefined

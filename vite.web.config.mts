@@ -13,6 +13,12 @@ export default defineConfig({
   build: {
     outDir: resolve(import.meta.dirname, 'dist-web'),
     emptyOutDir: true,
+    // 小さなファイルも data: の URL に埋め込まない（音声入力の AudioWorklet。CSP の script-src 'self' で data: は読めない）
+    assetsInlineLimit: (file) => (file.endsWith('.js') ? false : undefined),
   },
-  server: { port: 5183 },
+  server: {
+    port: 5183,
+    // クロスオリジン分離（音声入力の認識の部品が SharedArrayBuffer を使う。CloudFront・ローカル接続も同じものを返す）
+    headers: { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp' },
+  },
 })
