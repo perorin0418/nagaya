@@ -130,8 +130,39 @@ Resources:
           AllowedMethods: [GET, HEAD]
           # マネージドのキャッシュポリシー CachingOptimized
           CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6
-          # マネージドのレスポンスヘッダーポリシー SecurityHeadersPolicy（HSTS・X-Frame-Options など）
-          ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03
+          ResponseHeadersPolicyId: !Ref SiteHeadersPolicy
+
+  # 画面に付けるヘッダー。マネージドの SecurityHeadersPolicy（HSTS・X-Frame-Options など）と同じものに、
+  # クロスオリジン分離（COOP・COEP）を足す。音声入力の認識の部品（マルチスレッドの WebAssembly）が SharedArrayBuffer を使うため
+  SiteHeadersPolicy:
+    Type: AWS::CloudFront::ResponseHeadersPolicy
+    Properties:
+      ResponseHeadersPolicyConfig:
+        Name: !Sub '${Prefix}-site-headers'
+        SecurityHeadersConfig:
+          StrictTransportSecurity:
+            AccessControlMaxAgeSec: 31536000
+            Override: false
+          ContentTypeOptions:
+            Override: true
+          FrameOptions:
+            FrameOption: SAMEORIGIN
+            Override: false
+          XSSProtection:
+            Protection: true
+            ModeBlock: true
+            Override: false
+          ReferrerPolicy:
+            ReferrerPolicy: strict-origin-when-cross-origin
+            Override: false
+        CustomHeadersConfig:
+          Items:
+            - Header: Cross-Origin-Opener-Policy
+              Value: same-origin
+              Override: true
+            - Header: Cross-Origin-Embedder-Policy
+              Value: require-corp
+              Override: true
 
   SiteBucketPolicy:
     Type: AWS::S3::BucketPolicy
@@ -263,12 +294,17 @@ Resources:
               - Effect: Allow
                 Action: [s3:GetObject, s3:PutObject, s3:DeleteObject, s3:AbortMultipartUpload]
                 Resource: !Sub '${BoxBucket.Arn}/box/*'
+              # ブラウザをまたいで使う設定（音声入力の言葉の一覧 shared/voice-keyterms.json）。1 日で消さない。koya には読ませない
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject]
+                Resource: !Sub '${BoxBucket.Arn}/shared/*'
+              # 一覧の権限が無いと、無いものを取ったときに 404 ではなく 403 になる（無いのか、権限が無いのか分からない）
               - Effect: Allow
                 Action: s3:ListBucket
                 Resource: !GetAtt BoxBucket.Arn
                 Condition:
                   StringLike:
-                    s3:prefix: 'box/*'
+                    s3:prefix: ['box/*', 'shared/*']
               # 大家デーモンが、ほかの PC と依頼・返事・ひな形の一覧をやり取りする（koya のロールには渡さない）
               - Effect: Allow
                 Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]

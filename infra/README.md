@@ -13,8 +13,9 @@
 | Cognito のユーザープール | ブラウザと PC の nagaya のログイン。ユーザーは管理者だけが作れる |
 | S3 のバケット | ブラウザ用の画面（HTML・JavaScript）と `config.json`（つなぎ先）を置く。公開はしない |
 | CloudFront | S3 の画面を HTTPS で配信する。S3 には CloudFront からだけ読ませる（OAC） |
-| 宅配ボックス: S3 のバケット | koya とブラウザがやり取りするファイル（暗号文だけ）を `box/` に置く。1 日で消す。ブラウザから読み書きするので、サイトのドメインにだけ CORS を許す。大家の、ほかの PC との依頼のやり取り（暗号文だけ）も `oya/` に置く。7 日で消す（[docs/oya.md](../docs/oya.md)） |
-| 宅配ボックス: Cognito の ID プールと IAM のロール 2 つ | ログインした人・koya に、荷物のバケットを読み書きする一時的な権限を渡す。人は `box/`・`oya/` の読み書き・一覧・削除、koya は `box/` に置くことと取ることだけ |
+| CloudFront のレスポンスヘッダーポリシー | マネージドの SecurityHeadersPolicy と同じヘッダー（HSTS・X-Frame-Options など）に、クロスオリジン分離（COOP・COEP）を足して付ける。音声入力の認識の部品（マルチスレッドの WebAssembly）が使う |
+| 宅配ボックス: S3 のバケット | koya とブラウザがやり取りするファイル（暗号文だけ）を `box/` に置く。1 日で消す。ブラウザから読み書きするので、サイトのドメインにだけ CORS を許す。大家の、ほかの PC との依頼のやり取り（暗号文だけ）も `oya/` に置く。7 日で消す（[docs/oya.md](../docs/oya.md)）。ブラウザをまたいで使う設定（`shared/`。音声入力の言葉の一覧）も置く。こちらは消さず、koya には読ませない |
+| 宅配ボックス: Cognito の ID プールと IAM のロール 2 つ | ログインした人・koya に、荷物のバケットを読み書きする一時的な権限を渡す。人は `box/`・`oya/` の読み書き・一覧・削除と `shared/` の読み書き、koya は `box/` に置くことと取ることだけ |
 | 宅配ボックス: koya 用のユーザープール | koya がログインするアカウント（`koya`）。人のユーザープールと分けてあり、AppSync Events にはつなげない |
 
 宅配ボックスの設計は [docs/takuhai-box.md](../docs/takuhai-box.md)。
@@ -49,7 +50,7 @@ infra/box-setup.sh --profile <プロファイル> [--region ap-northeast-1] [--s
 ## プロファイルに要る権限
 
 CloudFormation（スタックの作成・更新・参照）、AppSync（API・名前空間）、Cognito（ユーザープール・クライアント・ユーザーの作成とパスワードの設定、ID プール）、
-S3（バケットの作成とポリシー・ライフサイクル・CORS、オブジェクトの読み書き）、CloudFront（ディストリビューション・OAC・キャッシュの削除）、
+S3（バケットの作成とポリシー・ライフサイクル・CORS、オブジェクトの読み書き）、CloudFront（ディストリビューション・OAC・レスポンスヘッダーポリシー・キャッシュの削除）、
 IAM（宅配ボックスのロールの作成。`deploy.sh` は `--capabilities CAPABILITY_IAM` を付けて配置する）、STS（`get-caller-identity`）。
 
 ## 料金の目安

@@ -1,0 +1,576 @@
+/**
+ * 音声入力（ブラウザ版だけ）。マイクの音声を、このブラウザの中（CPU）で認識し、確定した文を
+ * 最後に操作した端末へ貼り付ける。音声はどこにも送らない。
+ *
+ * - 認識の部品は Moonshine Voice（public/moonshine/<版>/。出どころはそこの README.md）。
+ *   認識は部品の Web Worker（SttWorkerHost）の中で動き、画面は固まらない
+ * - モデル（Tiny 約 31 MB・Small 約 117 MB）は初回に https://download.moonshine.ai から取り、
+ *   ブラウザの Cache Storage に覚える（2 回目からはそこから読む）
+ * - 部品はマルチスレッド版なので、ページがクロスオリジン分離（COOP/COEP のヘッダー）されている必要がある
+ * - 登録した言葉（キーターム）を出やすくする。一覧はサイトに保存し、どのブラウザでも同じものを使う（KeytermStore。AWS のサイトでは S3）。
+ *   保存していなければ・ローカル接続では、はじめの一覧（@shared/voice の DEFAULT_VOICE_KEYTERMS）を使う
+ * - 「話す」を押してから最初に貼り付ける文の頭に、誤認識があり得ることを知らせる印（VOICE_PREFIX）を付ける
+ * - 開発用に、RTF（処理時間 ÷ 音声の長さ）と、原稿を読んだときの CER（文字誤り率）を出す
+ */
+import {
+  characterErrorRate,
+  DEFAULT_VOICE_KEYTERMS,
+  MAX_VOICE_KEYTERMS,
+  parseKeytermText,
+  RtfMeter,
+  SAMPLE_SCRIPT,
+  voiceModel,
+  VOICE_MODELS,
+  voiceOptions,
+  VOICE_PREFIX,
+  type VoiceModel,
+} from '@shared/voice'
+import type { KeytermStore } from '@shared/voiceStore'
+import { terminals } from '../renderer/src/terminals'
+import { h } from './dom'
+
+/** 認識の部品の置き場（版ごとに分ける。public/moonshine/<版>/README.md） */
+const MOONSHINE_DIR = 'moonshine/0.1.6/'
+const MODEL_KEY = 'nagaya.voice.model'
+const SEND_KEY = 'nagaya.voice.send'
+
+
+// ---- 認識の部品（stt-worker-host.js）のうち、使うところの形 ----
+
+interface Line {
+  readonly id: string
+  readonly text: string
+  readonly isComplete: boolean
+}
+interface LineListener {
+  onLineStarted?(e: { line: Line }): void
+  onLineUpdated?(e: { line: Line }): void
+  onLineTextChanged?(e: { line: Line }): void
+  onLineCompleted?(e: { line: Line }): void
+  onError?(e: { error: Error }): void
+}
+interface SttWorkerHost {
+  onProgress?: (transcriberId: string, loaded: number, total: number | undefined, file: string) => void
+  onPass?: (streamId: string, ms: number) => void
+  loadTranscriber(config: {
+    transcriberId: string
+    modelArch: number
+    options?: Record<string, string>
+    source: { kind: 'catalog'; language: string }
+  }): Promise<void>
+  createStream(transcriberId: string, streamId: string): Promise<void>
+  setListener(streamId: string, listener: LineListener): void
+  start(streamId: string): Promise<void>
+  addAudio(streamId: string, audio: Float32Array, sampleRate: number): void
+  stop(streamId: string): Promise<void>
+  closeStream(streamId: string): Promise<void>
+  close(): void
+}
+interface SttModule {
+  SttWorkerHost: new () => SttWorkerHost
+}
+
+function loadSttModule(): Promise<SttModule> {
+  // バンドルに入れず、置いたファイルをそのまま読む（中で自分の隣の moonshine.wasm・Worker を探すため）
+  const url = new URL(`${MOONSHINE_DIR}stt-worker-host.js`, document.baseURI).href
+  return import(/* @vite-ignore */ url) as Promise<SttModule>
+}
+
+function readPref(key: string): string | null {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function writePref(key: string, value: string): void {
+  try {
+    localStorage.setItem(key, value)
+  } catch {
+    // 覚えられなくても使える
+  }
+}
+
+function mb(bytes: number): string {
+  return (bytes / 1024 / 1024).toFixed(1)
+}
+
+function errorText(e: unknown): string {
+  const name = (e as { name?: unknown } | null)?.name
+  if (name === 'NotAllowedError') return 'マイクを使うことが許可されませんでした。ブラウザのアドレスバーの設定で、このサイトのマイクを許可してください。'
+  if (name === 'NotFoundError') return 'マイクが見つかりません。'
+  if (name === 'NotReadableError') return 'マイクを開けません（ほかのアプリが使っている可能性があります）。'
+  return `うまくいきませんでした: ${(e as Error)?.message ?? String(e)}`
+}
+
+/** マイクを開いて、約 0.1 秒ずつの音声（1 チャンネル）を onChunk に渡す */
+class Microphone {
+  private stream: MediaStream | null = null
+  private ctx: AudioContext | null = null
+
+  async open(onChunk: (pcm: Float32Array, sampleRate: number) => void): Promise<void> {
+    this.stream = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    })
+    try {
+      const ctx = new AudioContext()
+      this.ctx = ctx
+      await ctx.audioWorklet.addModule(new URL('./voiceCapture.worklet.js', import.meta.url))
+      const source = ctx.createMediaStreamSource(this.stream)
+      const node = new AudioWorkletNode(ctx, 'nagaya-voice-capture')
+      node.port.onmessage = (e: MessageEvent<Float32Array>) => onChunk(e.data, ctx.sampleRate)
+      // 出力先につながっていないと動かさないブラウザがあるので、音量 0 でつなぐ
+      const mute = ctx.createGain()
+      mute.gain.value = 0
+      source.connect(node).connect(mute).connect(ctx.destination)
+      if (ctx.state === 'suspended') await ctx.resume()
+    } catch (e) {
+      this.close()
+      throw e
+    }
+  }
+
+  close(): void {
+    for (const t of this.stream?.getTracks() ?? []) t.stop()
+    this.stream = null
+    void this.ctx?.close().catch(() => undefined)
+    this.ctx = null
+  }
+}
+
+type Phase = 'idle' | 'loading' | 'listening' | 'stopping'
+
+/** 音声入力の窓。1 つだけ作り、出したり隠したりする */
+class VoicePanel {
+  private readonly el: HTMLElement
+  private readonly modelSelect: HTMLSelectElement
+  private readonly toggleBtn: HTMLButtonElement
+  private readonly progress: HTMLProgressElement
+  private readonly status: HTMLElement
+  private readonly partialEl: HTMLElement
+  private readonly errorEl: HTMLElement
+  private readonly sendBox: HTMLInputElement
+  private readonly rtfEl: HTMLElement
+  private readonly cerEl: HTMLElement
+  private readonly termsArea: HTMLTextAreaElement
+  private readonly termsStatus: HTMLElement
+  private readonly termsSave: HTMLButtonElement
+  private readonly termsReload: HTMLButtonElement
+
+  private phase: Phase = 'idle'
+  private host: SttWorkerHost | null = null
+  /** host に読み込んであるモデル */
+  private loaded: VoiceModel | null = null
+  private streamId: string | null = null
+  private streamNo = 0
+  private readonly mic = new Microphone()
+  private readonly rtf = new RtfMeter()
+  /** 話している途中の行（id ごと） */
+  private readonly partial = new Map<string, string>()
+  private readonly completed = new Set<string>()
+  /** CER を測るために、測り始めてから確定した文をためる */
+  private measured: string[] | null = null
+  /** 次に貼り付ける文の頭に VOICE_PREFIX を付けるか（「話す」を押すたびに付け直す） */
+  private prefixPending = false
+  private rtfTimer = 0
+  /** 使う言葉の一覧（保存されたもの。読むまでは、はじめの一覧） */
+  private terms: string[] = [...DEFAULT_VOICE_KEYTERMS]
+  /** host に読み込んだときの言葉の一覧（変わっていたら、次に話すときに読み込み直す） */
+  private loadedTerms = ''
+  /** 保存した一覧を読んでいる途中（話す前に待つ） */
+  private termsLoading: Promise<void> | null = null
+
+  constructor(private readonly store: KeytermStore | undefined) {
+    this.modelSelect = h('select', { class: 'voice-model', 'aria-label': 'モデル' })
+    const current = voiceModel(readPref(MODEL_KEY))
+    for (const m of VOICE_MODELS) {
+      const o = h('option', { value: m.id }, m.label)
+      o.selected = m.id === current.id
+      this.modelSelect.append(o)
+    }
+    this.modelSelect.addEventListener('change', () => {
+      writePref(MODEL_KEY, this.modelSelect.value)
+      void this.switchModel()
+    })
+    this.toggleBtn = h('button', { type: 'button', class: 'primary voice-toggle' }, '話す')
+    keepTerminalFocus(this.toggleBtn)
+    this.toggleBtn.addEventListener('click', () => void (this.phase === 'listening' ? this.stop() : this.start()))
+
+    this.progress = h('progress', { class: 'voice-progress', max: '100' })
+    this.progress.hidden = true
+    this.status = h('div', { class: 'voice-status' })
+    this.partialEl = h('div', { class: 'voice-partial', 'aria-live': 'polite' })
+    this.errorEl = h('div', { class: 'error', role: 'alert' })
+
+    this.sendBox = h('input', { type: 'checkbox' })
+    this.sendBox.checked = readPref(SEND_KEY) !== '0'
+    this.sendBox.addEventListener('change', () => writePref(SEND_KEY, this.sendBox.checked ? '1' : '0'))
+
+    this.rtfEl = h('div', { class: 'voice-dev-line' })
+    this.cerEl = h('div', { class: 'voice-dev-line' })
+    const cerBtn = h('button', { type: 'button' }, '測り始める')
+    keepTerminalFocus(cerBtn)
+    cerBtn.addEventListener('click', () => {
+      this.measured = []
+      this.showCer()
+    })
+
+    this.termsArea = h('textarea', {
+      class: 'voice-terms',
+      rows: '8',
+      spellcheck: 'false',
+      'aria-label': '登録した言葉（1 行に 1 語）',
+    })
+    this.termsArea.value = this.terms.join('\n')
+    this.termsStatus = h('div', { class: 'voice-dev-note' })
+    this.termsSave = h('button', { type: 'button' }, '保存')
+    this.termsReload = h('button', { type: 'button' }, '読み込み直す')
+    keepTerminalFocus(this.termsSave)
+    keepTerminalFocus(this.termsReload)
+    this.termsSave.addEventListener('click', () => void this.saveTerms())
+    this.termsReload.addEventListener('click', () => void this.loadTerms(true))
+    if (!store) {
+      this.termsArea.readOnly = true
+      this.termsSave.hidden = true
+      this.termsReload.hidden = true
+      this.termsStatus.textContent = 'この画面（ローカル接続など）では一覧を保存できません。はじめの一覧を使います。'
+    }
+
+    const closeBtn = h('button', { type: 'button', class: 'voice-close', title: '閉じる（マイクも止める）', 'aria-label': '閉じる' }, '×')
+    keepTerminalFocus(closeBtn)
+    closeBtn.addEventListener('click', () => this.hide())
+
+    this.el = h(
+      'section',
+      { class: 'voice-panel', 'aria-label': '音声入力', hidden: '' },
+      h('header', { class: 'voice-head' }, h('h2', {}, '音声入力'), closeBtn),
+      h('div', { class: 'voice-row' }, this.modelSelect, this.toggleBtn),
+      this.progress,
+      this.status,
+      this.partialEl,
+      this.errorEl,
+      h(
+        'div',
+        { class: 'voice-options' },
+        h('label', {}, this.sendBox, '確定した文を端末に貼り付ける'),
+      ),
+      h(
+        'details',
+        { class: 'voice-dev' },
+        h('summary', {}, '登録した言葉'),
+        h(
+          'div',
+          { class: 'voice-dev-note' },
+          `出やすくしたい言葉を、出てほしい書き方で 1 行に 1 語ずつ書く（${MAX_VOICE_KEYTERMS} 語まで）。多すぎると、ほかの言葉の精度が落ちる。`,
+        ),
+        this.termsArea,
+        h('div', { class: 'voice-dev-row' }, this.termsSave, this.termsReload),
+        this.termsStatus,
+      ),
+      h(
+        'details',
+        { class: 'voice-dev' },
+        h('summary', {}, '開発用（RTF・CER）'),
+        this.rtfEl,
+        h('div', { class: 'voice-dev-note' }, '「測り始める」を押してから、下の原稿を読み上げる。確定した文と原稿を比べた CER を出す（空白・句読点は数えない）。'),
+        h('div', { class: 'voice-dev-row' }, cerBtn),
+        this.cerEl,
+        h('pre', { class: 'voice-script' }, SAMPLE_SCRIPT),
+      ),
+    )
+    document.body.append(this.el)
+    this.render()
+  }
+
+  get visible(): boolean {
+    return !this.el.hidden
+  }
+
+  show(): void {
+    this.el.hidden = false
+    // ほかのブラウザで変えたかもしれないので、出すたびに読み直す
+    void this.loadTerms(false)
+    if (!window.crossOriginIsolated) {
+      this.errorEl.textContent =
+        'この画面はクロスオリジン分離（COOP/COEP のヘッダー）されていないため、音声入力を使えません。配信の設定を確かめてください。'
+    }
+    this.render()
+  }
+
+  hide(): void {
+    this.el.hidden = true
+    void this.stop()
+  }
+
+  private selected(): VoiceModel {
+    return voiceModel(this.modelSelect.value)
+  }
+
+  /** モデルを変えたら、聞いていれば止め、次に話すときに読み込み直す（両方を持つとメモリを多く使うので、前のは捨てる） */
+  private async switchModel(): Promise<void> {
+    if (this.loaded?.id === this.selected().id) return
+    await this.stop()
+    this.host?.close()
+    this.host = null
+    this.loaded = null
+    this.rtf.reset()
+    this.render()
+  }
+
+  /**
+   * 保存した一覧を読み直す。書き換えて保存していないときは、replace（「読み込み直す」を押した）でなければ
+   * 書いたものを残す（使う一覧は、読んだものになる）
+   */
+  private loadTerms(replace: boolean): Promise<void> {
+    if (!this.store) return Promise.resolve()
+    if (this.termsLoading) return this.termsLoading
+    const store = this.store
+    this.termsStatus.textContent = '読んでいます…'
+    this.termsLoading = (async () => {
+      try {
+        const edited = this.termsEdited()
+        const saved = await store.load()
+        this.terms = saved ?? [...DEFAULT_VOICE_KEYTERMS]
+        if (replace || !edited) this.termsArea.value = this.terms.join('\n')
+        this.termsStatus.textContent =
+          (saved ? `${this.terms.length} 語` : `${this.terms.length} 語（まだ保存していないので、はじめの一覧）`) +
+          (!replace && edited ? '。書き換えたものは、まだ保存していません' : '')
+      } catch (e) {
+        this.termsStatus.textContent = `一覧を読めませんでした（今の一覧のまま使います）: ${(e as Error).message}`
+      } finally {
+        this.termsLoading = null
+      }
+    })()
+    return this.termsLoading
+  }
+
+  /** 書き換えたまま保存していないか */
+  private termsEdited(): boolean {
+    return parseKeytermText(this.termsArea.value).join('\n') !== this.terms.join('\n')
+  }
+
+  private async saveTerms(): Promise<void> {
+    if (!this.store) return
+    const terms = parseKeytermText(this.termsArea.value)
+    this.termsSave.disabled = true
+    this.termsStatus.textContent = '保存しています…'
+    try {
+      await this.store.save(terms)
+      this.terms = terms
+      this.termsArea.value = terms.join('\n')
+      this.termsStatus.textContent =
+        `保存しました（${terms.length} 語）。` + (this.phase === 'listening' ? '「止める」→「話す」で使い始めます。' : '次に「話す」を押したときから使います。')
+    } catch (e) {
+      this.termsStatus.textContent = `保存できませんでした: ${(e as Error).message}`
+    } finally {
+      this.termsSave.disabled = false
+    }
+  }
+
+  private async ensureModel(): Promise<SttWorkerHost> {
+    const model = this.selected()
+    if (this.termsLoading) await this.termsLoading
+    const terms = [...this.terms]
+    const termsKey = terms.join(',')
+    // 言葉は読み込むときにしか渡せないので、変わっていたら読み込み直す（モデルはブラウザに覚えてあるので速い）
+    if (this.host && this.loaded?.id === model.id && this.loadedTerms === termsKey) return this.host
+    this.host?.close()
+    this.host = null
+    this.loaded = null
+    this.phase = 'loading'
+    this.status.textContent = '準備しています…'
+    this.progress.hidden = false
+    this.progress.removeAttribute('value') // 量が分かるまでは、動いているだけの表示
+    this.render()
+    const { SttWorkerHost } = await loadSttModule()
+    const host = new SttWorkerHost()
+    host.onProgress = (_id, loaded, total) => {
+      if (total) {
+        this.progress.value = Math.floor((loaded / total) * 100)
+        this.status.textContent = `モデルを読み込んでいます ${Math.floor((loaded / total) * 100)}%（${mb(loaded)} / ${mb(total)} MB）`
+      } else {
+        this.status.textContent = `モデルを読み込んでいます（${mb(loaded)} MB）`
+      }
+    }
+    host.onPass = (streamId, ms) => {
+      if (streamId === this.streamId) this.rtf.addPass(ms)
+    }
+    const started = performance.now()
+    try {
+      await host.loadTranscriber({
+        transcriberId: model.id,
+        modelArch: model.arch,
+        options: voiceOptions(terms),
+        source: { kind: 'catalog', language: 'ja' },
+      })
+    } catch (e) {
+      host.close()
+      throw e
+    }
+    this.host = host
+    this.loaded = model
+    this.loadedTerms = termsKey
+    console.info(`[voice] ${model.id} を読み込みました（${Math.round(performance.now() - started)} ms）`)
+    return host
+  }
+
+  async start(): Promise<void> {
+    if (this.phase !== 'idle') return
+    this.errorEl.textContent = ''
+    if (!window.crossOriginIsolated) {
+      this.show()
+      return
+    }
+    // マイクを開き終えるまで、もう一度押されても始めない
+    this.phase = 'loading'
+    this.render()
+    try {
+      const host = await this.ensureModel()
+      const streamId = `s${++this.streamNo}`
+      await host.createStream(this.loaded!.id, streamId)
+      host.setListener(streamId, this.listener(streamId))
+      await host.start(streamId)
+      this.streamId = streamId
+      this.partial.clear()
+      this.prefixPending = true
+      await this.mic.open((pcm, sampleRate) => {
+        if (this.streamId !== streamId) return
+        this.rtf.addAudio(pcm.length / sampleRate)
+        host.addAudio(streamId, pcm, sampleRate)
+      })
+      this.phase = 'listening'
+      this.status.textContent = ''
+      this.rtfTimer = window.setInterval(() => this.showRtf(), 500)
+      // 読み込みのあいだに窓が閉じられていたら、マイクを開いたままにしない
+      if (!this.visible) {
+        this.progress.hidden = true
+        await this.stop()
+        return
+      }
+    } catch (e) {
+      this.mic.close()
+      await this.closeStream()
+      this.phase = 'idle'
+      this.status.textContent = ''
+      this.errorEl.textContent = errorText(e)
+    }
+    this.progress.hidden = true
+    this.render()
+  }
+
+  async stop(): Promise<void> {
+    if (this.phase !== 'listening') return
+    this.phase = 'stopping'
+    this.render()
+    this.mic.close()
+    window.clearInterval(this.rtfTimer)
+    // 話しかけの途中の行も確定させてから閉じる
+    const id = this.streamId
+    if (id) await this.host?.stop(id).catch(() => undefined)
+    await this.closeStream()
+    this.partial.clear()
+    this.phase = 'idle'
+    this.showRtf()
+    this.render()
+  }
+
+  private async closeStream(): Promise<void> {
+    const id = this.streamId
+    this.streamId = null
+    if (id) await this.host?.closeStream(id).catch(() => undefined)
+  }
+
+  private listener(streamId: string): LineListener {
+    const update = (e: { line: Line }): void => {
+      if (this.streamId !== streamId && this.phase !== 'stopping') return
+      if (this.completed.has(e.line.id)) return
+      this.partial.set(e.line.id, e.line.text)
+      this.renderPartial()
+    }
+    return {
+      onLineStarted: update,
+      onLineUpdated: update,
+      onLineTextChanged: update,
+      onLineCompleted: (e) => {
+        if (this.completed.has(e.line.id)) return
+        this.completed.add(e.line.id)
+        this.partial.delete(e.line.id)
+        this.renderPartial()
+        this.commit(e.line.text)
+      },
+      onError: (e) => {
+        this.errorEl.textContent = errorText(e.error)
+      },
+    }
+  }
+
+  /** 確定した文を、端末に貼り付ける（送信（Enter など）はしない。貼り付けた文を見てから、自分で送る） */
+  private commit(raw: string): void {
+    const text = raw.trim()
+    if (!text) return
+    if (this.sendBox.checked) {
+      if (terminals.pasteToFocused(this.prefixPending ? VOICE_PREFIX + text : text)) {
+        this.prefixPending = false
+        this.status.textContent = ''
+      } else {
+        this.status.textContent = '送り先の端末がありません。端末を一度クリックしてから話してください。'
+      }
+    }
+    if (this.measured) {
+      this.measured.push(text)
+      this.showCer()
+    }
+  }
+
+  private renderPartial(): void {
+    const text = [...this.partial.values()].join('')
+    this.partialEl.textContent = text || (this.phase === 'listening' ? '聞いています…' : '')
+  }
+
+  private showRtf(): void {
+    const v = this.rtf.value
+    this.rtfEl.textContent =
+      v === null
+        ? `RTF: まだ音声がありません（モデル: ${this.loaded?.id ?? '未読み込み'}）`
+        : `RTF ${v.toFixed(3)}（処理 ${(this.rtf.ms / 1000).toFixed(1)} 秒 ÷ 音声 ${this.rtf.seconds.toFixed(1)} 秒・モデル ${this.loaded?.id ?? '-'}）`
+  }
+
+  private showCer(): void {
+    if (!this.measured) {
+      this.cerEl.textContent = ''
+      return
+    }
+    const hyp = this.measured.join('')
+    const r = characterErrorRate(SAMPLE_SCRIPT, hyp)
+    this.cerEl.textContent =
+      r.rate === null ? '' : `CER ${(r.rate * 100).toFixed(1)}%（誤り ${r.errors} / 原稿 ${r.length} 文字・モデル ${this.loaded?.id ?? '-'}）`
+    console.info('[voice] CER', { model: this.loaded?.id, ...r, hypothesis: hyp })
+  }
+
+  private render(): void {
+    const busy = this.phase === 'loading' || this.phase === 'stopping'
+    this.toggleBtn.disabled = busy
+    this.toggleBtn.textContent = this.phase === 'listening' ? '止める' : this.phase === 'loading' ? '準備中…' : this.phase === 'stopping' ? '止めています…' : '話す'
+    this.toggleBtn.classList.toggle('listening', this.phase === 'listening')
+    this.modelSelect.disabled = busy
+    this.el.classList.toggle('listening', this.phase === 'listening')
+    this.renderPartial()
+    this.showRtf()
+  }
+}
+
+/** ボタンを押しても端末からフォーカスを奪わない（スマホのキーボードを閉じない） */
+function keepTerminalFocus(b: HTMLButtonElement): void {
+  b.addEventListener('mousedown', (e) => e.preventDefault())
+}
+
+/** 音声入力の窓を出す・閉じる関数を作る（閉じるとマイクも止める）。store が無ければ、言葉の一覧は保存できない */
+export function voiceToggler(store: KeytermStore | undefined): () => void {
+  let panel: VoicePanel | null = null
+  return () => {
+    panel ??= new VoicePanel(store)
+    if (panel.visible) panel.hide()
+    else panel.show()
+  }
+}

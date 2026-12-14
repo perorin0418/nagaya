@@ -36,12 +36,16 @@ function until<T>(f: () => T | undefined, ms = 5000): Promise<T> {
   })
 }
 
-function fetchText(port: number, path: string, ca: string): Promise<{ status: number; body: string; type: string }> {
+function fetchText(
+  port: number,
+  path: string,
+  ca: string,
+): Promise<{ status: number; body: string; type: string; headers: Record<string, unknown> }> {
   return new Promise((resolve, reject) => {
     get({ host: '127.0.0.1', port, path, ca, servername: 'localhost' }, (res) => {
       let body = ''
       res.on('data', (d: Buffer) => (body += d.toString('utf8')))
-      res.on('end', () => resolve({ status: res.statusCode ?? 0, body, type: String(res.headers['content-type'] ?? '') }))
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, body, type: String(res.headers['content-type'] ?? ''), headers: res.headers }))
     }).on('error', reject)
   })
 }
@@ -98,6 +102,9 @@ describe('ローカル接続（通し）', () => {
     expect(index.status).toBe(200)
     expect(index.type).toContain('text/html')
     expect(index.body).toContain('nagaya')
+    // 音声入力の認識の部品（マルチスレッドの WebAssembly）のため、クロスオリジン分離する
+    expect(index.headers['cross-origin-opener-policy']).toBe('same-origin')
+    expect(index.headers['cross-origin-embedder-policy']).toBe('require-corp')
     const cfg = await fetchText(port, '/config.json', cert)
     expect(JSON.parse(cfg.body)).toEqual({ local: true })
     expect((await fetchText(port, '/nothing.js', cert)).status).toBe(404)

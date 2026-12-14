@@ -67,6 +67,8 @@ export interface RemoteApiOptions {
   unlock(): void
   /** 宅配ボックスの窓を出す（サイトに宅配ボックスがないとき・ローカル接続のときは undefined） */
   openBox?: () => void
+  /** 音声入力の窓を出す・閉じる */
+  toggleVoice?: () => void
 }
 
 export function createRemoteApi(opts: RemoteApiOptions): NagayaApi {
@@ -415,6 +417,7 @@ export function createRemoteApi(opts: RemoteApiOptions): NagayaApi {
   return {
     showAppMenu: () => void showAppMenu(),
     openBox: opts.openBox,
+    toggleVoice: opts.toggleVoice,
     pcs: () => multi.list(),
     onPcsChanged: pcsChanged.on,
     pcMenu,
