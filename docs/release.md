@@ -107,9 +107,27 @@ systemd の動く Linux で、rpm（または deb）で入れた候補から、�
 
 ## 5. 版を上げて、リリースを出す
 
+添付するものは、GitHub Actions（`.github/workflows/release.yml`）で作る。タグ `v<版>` を push すると、
+Windows 版・Linux x64 版・Linux arm64 版（arm64 の機械で作る）を並列に作り、そのタグのリリースに添付する。
+
 ```bash
 npm version <版> --no-git-tag-version
 git commit -am "<版> にする" && git push
+# 説明を付けたリリースを、先に下書きで作っておく（作っていなければ、Actions が説明の空の下書きを作る）
+gh release create v<版> --draft --target main --title "nagaya <版>" --notes-file <リリースノート>
+git tag v<版> && git push origin v<版>
+# Actions の release が終わったら（gh run watch で待てる）、添付を確かめて公開する
+gh release edit v<版> --draft=false
+```
+
+- 下書きのリリースは「最新の版」に数えないので、添付がそろう前に、更新の通知や「アップデートして再起動」に出ることはない
+- 小さな ffmpeg（1 つ 20 分ほど）と node-pty の部品は、作り方（`scripts/build-ffmpeg.mjs`・`scripts/build-pty-linux.mjs`・`package-lock.json`）が変わらないかぎり、Actions のキャッシュから使う
+- タグと `package.json` の版が違うと、最初のジョブで止まる
+- Actions の画面の「Run workflow」で、作るだけ（リリースに添付しない）こともできる。作ったものは Actions の成果物（artifact）に残る
+
+手元の Linux で作るなら、今までどおり `npm run build:release` で作り、`gh release create` に添付するファイルを並べる:
+
+```bash
 npm run build:release
 gh release create v<版> --target main --title "nagaya <版>" --notes-file <リリースノート> dist/*.zip dist-service/*-linux-x64 dist-service/*-linux-arm64 dist-service/*.rpm dist-service/*.deb dist-cli/*-x64* dist-cli/*-arm64 dist-box/*-x64* dist-box/*-arm64 dist-oya/*-x64* dist-oya/*-arm64
 ```

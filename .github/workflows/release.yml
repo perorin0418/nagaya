@@ -1,0 +1,188 @@
+# リリースに添付するものを作る（docs/release.md の「5. 版を上げて、リリースを出す」の build:release と同じものを、GitHub Actions で作る）。
+#
+#   - タグ v<版> を push したとき: 作ったものを、そのタグのリリースに添付する。リリースが無ければ下書き（draft）で作る
+#     （下書きは最新の版として扱われないので、説明を書いてから公開する）
+#   - 手で動かしたとき（Actions の画面の Run workflow）と、このファイルを直した PR: 作るだけ（Actions の成果物に残す）
+#
+# 3 つを並列に作る:
+#   windows      : nagaya-tray の zip（Linux の機械で electron-builder を使う。ffmpeg.exe・nagaya-cli.exe・nagaya-oya.exe 入り）
+#   linux (x64)  : nagaya-service・nagaya-cli・nagaya-box・nagaya-oya（Linux 用と Windows 用）と rpm・deb
+#   linux (arm64): 同じものの arm64 用（arm64 の機械で作る）
+# 時間のかかる部品（小さな ffmpeg は 1 つ 20 分ほど、node-pty の部品）は、作り方が変わらないかぎりキャッシュから使う。
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+  pull_request:
+    paths: ['.github/workflows/release.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '24'
+
+jobs:
+  web:
+    name: ブラウザ用の画面
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: タグと package.json の版がそろっているか
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          want="${GITHUB_REF_NAME#v}"
+          have="$(node -p "require('./package.json').version")"
+          if [ "$want" != "$have" ]; then echo "::error::タグ（$want）と package.json の版（$have）が違います"; exit 1; fi
+      - run: npm ci
+      - run: npx vite build --config vite.web.config.mts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-web
+          path: dist-web
+          retention-days: 1
+
+  windows:
+    name: Windows（nagaya-tray の zip）
+    needs: web
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-web
+          path: dist-web
+      - name: 小さな ffmpeg（Windows 用）をキャッシュから戻す
+        uses: actions/cache@v4
+        with:
+          path: build/native/win-x64
+          key: ffmpeg-win-x64-${{ hashFiles('scripts/build-ffmpeg.mjs') }}
+      - name: 小さな ffmpeg（Windows 用。キャッシュに無ければ作る）
+        run: node scripts/build-ffmpeg.mjs --target win-x64 --if-missing
+      - name: nagaya-cli・nagaya-oya（zip に入れる Windows 用）
+        run: |
+          for target in cli oya; do
+            npx vite build --config vite.sea.config.mts --mode "$target"
+            node scripts/build-sea.mjs "$target" --arch x64
+          done
+      - run: npx electron-vite build
+      - run: npx electron-builder --win zip --x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: dist/*.zip
+          if-no-files-found: error
+
+  linux:
+    name: Linux（${{ matrix.arch }}）
+    needs: web
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      # rpm・deb を作る nfpm を go install で入れる
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-web
+          path: dist-web
+      - name: 小さな ffmpeg をキャッシュから戻す
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/native/linux-${{ matrix.arch }}/ffmpeg
+            build/native/linux-${{ matrix.arch }}/FFMPEG-LICENSE.txt
+          key: ffmpeg-linux-${{ matrix.arch }}-${{ hashFiles('scripts/build-ffmpeg.mjs') }}
+      - name: node-pty の部品をキャッシュから戻す
+        uses: actions/cache@v4
+        with:
+          path: build/native/linux-${{ matrix.arch }}/pty.node
+          key: pty-linux-${{ matrix.arch }}-${{ hashFiles('scripts/build-pty-linux.mjs', 'package-lock.json') }}
+      # build-sea.mjs は、node-pty の部品と ffmpeg が無ければ作ってから埋め込む
+      - name: nagaya-service・nagaya-box・nagaya-cli・nagaya-oya
+        run: |
+          for target in service box cli oya; do
+            npx vite build --config vite.sea.config.mts --mode "$target"
+            node scripts/build-sea.mjs "$target" --arch ${{ matrix.arch }}
+          done
+      - name: rpm・deb
+        run: node scripts/build-service-packages.mjs --arch ${{ matrix.arch }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux-${{ matrix.arch }}
+          path: |
+            dist-service/nagaya-service-*-linux-${{ matrix.arch }}
+            dist-service/*.rpm
+            dist-service/*.deb
+            dist-cli/nagaya-cli-*-linux-${{ matrix.arch }}
+            dist-cli/nagaya-cli-*-win-x64.exe
+            dist-box/nagaya-box-*-linux-${{ matrix.arch }}
+            dist-box/nagaya-box-*-win-x64.zip
+            dist-oya/nagaya-oya-*-linux-${{ matrix.arch }}
+            dist-oya/nagaya-oya-*-win-x64.exe
+          if-no-files-found: error
+
+  release:
+    name: リリースに添付する
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: assets
+          merge-multiple: true
+      - name: 一覧
+        run: find assets -type f -printf '%P\t%s\n' | sort
+      - name: リリースに添付する（無ければ下書きで作る）
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --draft --verify-tag --title "nagaya ${tag#v}" \
+              --notes "nagaya の ${tag#v} です。（説明を書いてから公開してください）"
+          fi
+          find assets -type f -print0 | xargs -0 gh release upload "$tag" --clobber

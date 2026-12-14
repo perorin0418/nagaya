@@ -753,6 +753,9 @@ nagaya-service には、node-pty の部品・判定ルール・ffmpeg も埋め�
 
 ### リリースに添付するものをまとめて作る
 
+リリースでは、GitHub Actions（`.github/workflows/release.yml`）が、タグ `v<版>` の push で同じものを作って添付する（[docs/release.md](docs/release.md) の 5）。
+手元で作るときは、次のとおり。
+
 Linux（x64）で:
 
 ```bash
