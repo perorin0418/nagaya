@@ -5,6 +5,7 @@ import { sections as toSections } from '@shared/layout'
 import { findSplit, paneLayout, setRatio, type PanePath } from '@shared/split'
 import {
   tabLabel,
+  isOyaDesk,
   type AgentState,
   type FontSetting,
   type Layout,
@@ -196,7 +197,7 @@ export function App() {
   const activeTab = (s: SessionConfig): TabConfig => s.tabs.find((t) => t.id === activeTabs[s.id]) ?? s.tabs[0]
   const tab = selected ? activeTab(selected) : null
   // 大家の受付セッションは、チャットの画面と端末の画面を切り替えられる（既定はチャット）
-  const isDesk = !!selected?.pcId && selected.labels?.owner === 'oya' && selected.labels?.role === 'desk'
+  const isDesk = !!selected?.pcId && isOyaDesk(selected)
   const deskMode = selected ? (deskView[selected.id] ?? 'chat') : 'chat'
   const chatShown = isDesk && deskMode === 'chat' && !!api.oyaChatThreads
   const tabId = tab?.id ?? null
