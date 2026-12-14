@@ -4,7 +4,7 @@
  *
  * - 認識の部品は Moonshine Voice（public/moonshine/<版>/。出どころはそこの README.md）。
  *   認識は部品の Web Worker（SttWorkerHost）の中で動き、画面は固まらない
- * - モデル（Tiny 約 31 MB・Small 約 117 MB）は初回に https://download.moonshine.ai から取り、
+ * - モデル（「軽い」= Tiny 約 31 MB・「正確」= Small 約 117 MB）は初回に https://download.moonshine.ai から取り、
  *   ブラウザの Cache Storage に覚える（2 回目からはそこから読む）
  * - 部品はマルチスレッド版なので、ページがクロスオリジン分離（COOP/COEP のヘッダー）されている必要がある
  * - 登録した言葉（キーターム）を出やすくする。一覧はサイトに保存し、どのブラウザでも同じものを使う（KeytermStore。AWS のサイトでは S3）。

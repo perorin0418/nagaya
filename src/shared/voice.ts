@@ -3,7 +3,10 @@
  * モデルの種類、処理速度の指標（RTF）、文字誤り率（CER）、CER を測るための原稿。
  */
 
-/** 選べるモデル。arch は Moonshine の ModelArch の値（TinyStreaming = 2、SmallStreaming = 4） */
+/**
+ * 選べるモデル。arch は Moonshine の ModelArch の値（TinyStreaming = 2、SmallStreaming = 4）。
+ * 画面では Tiny・Small の名前を出さず、「軽い」「正確」と呼ぶ（id はブラウザに覚えた選択と合わせるため、そのまま）
+ */
 export interface VoiceModel {
   id: 'tiny' | 'small'
   label: string
@@ -11,8 +14,8 @@ export interface VoiceModel {
 }
 
 export const VOICE_MODELS: readonly VoiceModel[] = [
-  { id: 'tiny', label: 'Tiny（速い・約 31 MB）', arch: 2 },
-  { id: 'small', label: 'Small（正確・約 117 MB）', arch: 4 },
+  { id: 'tiny', label: '軽い（スマホ向け・速い・約 31 MB）', arch: 2 },
+  { id: 'small', label: '正確（PC 向け・約 117 MB）', arch: 4 },
 ]
 
 /** 選んでいないとき（初めて使うとき）のモデル。速さより正確さを取る */

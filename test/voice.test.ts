@@ -16,7 +16,7 @@ import {
 import { s3KeytermStore } from '../src/shared/voiceStore'
 
 describe('voiceModel', () => {
-  it('id で選び、選んでいない・知らない id なら Small にする', () => {
+  it('id で選び、選んでいない・知らない id なら「正確」（small）にする', () => {
     expect(voiceModel('small').arch).toBe(4)
     expect(voiceModel('tiny').arch).toBe(2)
     expect(voiceModel('medium').id).toBe('small')
