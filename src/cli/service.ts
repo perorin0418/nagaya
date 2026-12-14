@@ -18,6 +18,8 @@ import { homedir, hostname } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createCore } from '../main/core'
+import { siblingOyaExe } from '../main/oya'
+import { ask } from './prompt'
 import { configureLog, logger, logUncaught } from '../main/log'
 import { CLI_NAME, serviceDataDir } from '../main/paths'
 import { bundledRulesDir, bundledWebFiles, isSingleExecutable } from './native'
@@ -57,6 +59,8 @@ function makeCore(onStatus?: () => void, control = false) {
     onStatus,
     // 操作の窓口は、動かすとき（run）だけ開く
     control,
+    // 大家デーモン（rpm・deb では /usr/bin/nagaya-oya）。設定の場所に oya/ があれば動かす
+    oyaExe: control ? siblingOyaExe(process.execPath) : undefined,
     log,
     dataDir: dataDir(),
     bundledRules: bundledRulesDir(existsSync(join(here, 'rules')) ? join(here, 'rules') : join(here, '..', 'rules')),
@@ -73,59 +77,6 @@ function makeCore(onStatus?: () => void, control = false) {
 
 // ---- 端末で聞く ----
 
-/** 1 行を聞く。hidden なら打った文字を出さない（パスワード・合言葉） */
-function ask(question: string, opts: { hidden?: boolean; def?: string } = {}): Promise<string> {
-  const { stdin, stdout } = process
-  const prompt = `${question}${opts.def ? `（空なら ${opts.def}）` : ''}: `
-  return new Promise((done, fail) => {
-    stdout.write(prompt)
-    if (!stdin.isTTY) {
-      // 端末でなければ、1 行読む
-      let buf = ''
-      const onData = (d: Buffer): void => {
-        buf += d.toString('utf8')
-        const i = buf.indexOf('\n')
-        if (i < 0) return
-        stdin.off('data', onData)
-        stdin.pause()
-        done(buf.slice(0, i).replace(/\r$/, '') || opts.def || '')
-      }
-      stdin.on('data', onData)
-      stdin.resume()
-      return
-    }
-    let value = ''
-    stdin.setRawMode(true)
-    stdin.resume()
-    stdin.setEncoding('utf8')
-    const onKey = (s: string): void => {
-      for (const ch of s) {
-        if (ch === '\r' || ch === '\n') {
-          stdin.setRawMode(false)
-          stdin.pause()
-          stdin.off('data', onKey)
-          stdout.write('\n')
-          return done(value || opts.def || '')
-        }
-        if (ch === '\u0003') {
-          stdin.setRawMode(false)
-          stdout.write('\n')
-          return fail(new Error('やめました'))
-        }
-        if (ch === '\u007f' || ch === '\b') {
-          if (value) {
-            value = [...value].slice(0, -1).join('')
-            if (!opts.hidden) stdout.write('\b \b')
-          }
-          continue
-        }
-        value += ch
-        if (!opts.hidden) stdout.write(ch)
-      }
-    }
-    stdin.on('data', onKey)
-  })
-}
 
 /** --name 値 の形の引数 */
 function flag(args: string[], name: string): string | undefined {
@@ -271,6 +222,7 @@ WantedBy=default.target
   console.log('ログアウトしても動かし続けるには（一度だけ）:')
   console.log(`  sudo loginctl enable-linger ${process.env.USER ?? '<ユーザー名>'}`)
   console.log('ログを見る: journalctl --user -u nagaya-service -f')
+  if (!siblingOyaExe(process.execPath)) console.log(`大家（oya）を使うなら、nagaya-oya を ${dirname(process.execPath)} に置いてください（docs/oya.md）`)
 }
 
 function help(): void {

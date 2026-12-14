@@ -42,7 +42,7 @@ export type TerminalMenuAction =
   | null
 
 /** PC（中継機）の右クリックメニューで選ばれた操作 */
-export type PcMenuAction = { type: 'new-session' } | { type: 'new-group' } | { type: 'update' } | null
+export type PcMenuAction = { type: 'new-session' } | { type: 'new-group' } | { type: 'update' } | { type: 'oya-desk' } | null
 
 /** グループの右クリックメニューで選ばれた操作（削除は確認済み） */
 export type GroupMenuAction = { type: 'new-session' } | { type: 'rename' } | { type: 'delete' } | null
@@ -69,6 +69,24 @@ export interface AppInfo {
 }
 
 /** preload が renderer に公開する API（window.nagaya） */
+export interface OyaThread {
+  id: string
+  title: string
+  created: number
+  updated: number
+  last: string
+  busy: boolean
+}
+
+export interface OyaMessage {
+  id: string
+  from: 'user' | 'oya'
+  text: string
+  at: number
+  status?: 'pending' | 'running' | 'answered' | 'error'
+  req?: string
+}
+
 export interface NagayaApi {
   info(): Promise<AppInfo>
 
@@ -179,6 +197,13 @@ export interface NagayaApi {
   // ---- ブラウザ版だけのもの ----
   /** ほかのブラウザでセッション一覧が変わったとき */
   onLayoutChanged(cb: (layout: Layout) => void): () => void
+  /** 大家のチャット（docs/oya.md の「チャット画面」）。pcId は受付セッションのある PC */
+  oyaChatThreads?(pcId: string): Promise<OyaThread[]>
+  oyaChatMessages?(pcId: string, thread: string): Promise<OyaMessage[]>
+  /** thread が null なら、新しいスレッドを作る。書いたスレッドの id を返す */
+  oyaChatPost?(pcId: string, thread: string | null, text: string): Promise<{ thread: string }>
+  oyaChatRemoveThread?(pcId: string, thread: string): Promise<void>
+  onOyaChat?(cb: (pcId: string) => void): () => void
   /** ≡ のメニュー（PC 版のメニューバーの代わり）を出す */
   showAppMenu(): void
   /** 宅配ボックスの窓を出す（サイトに宅配ボックスがないとき・PC 版では無い） */
@@ -217,6 +242,14 @@ export interface SettingsApi {
   /** ローカル接続の URL をブラウザで開く */
   openLocal(url: string): void
   onRemoteStatus(cb: (s: RemoteStatus) => void): () => void
+  /** 大家（docs/oya.md）の状態。enabled: oya/ があるか（大家デーモンがあれば起動のときに作る）、hasPassphrase: 大家の合言葉を決めてあるか、pending: 承認を待つ案の数 */
+  getOyaStatus(): Promise<{ enabled: boolean; hasPassphrase: boolean; pending: number; desk: { profile: string; command: string; agent: string } }>
+  /** 受付セッションのプロファイル・起動するもの・判定ルールを変える（今ある受付セッションも起動し直す。失敗したら error に理由） */
+  setOyaDesk(d: { profile: string; command: string; agent: string }): Promise<{ error?: string }>
+  /** 大家の合言葉を決める（失敗したら error に理由） */
+  setOyaPassphrase(passphrase: string): Promise<{ error?: string }>
+  /** 承認を待つ案を確かめる窓を出す */
+  reviewOya(): void
 }
 
 

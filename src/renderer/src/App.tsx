@@ -17,7 +17,9 @@ import {
 } from '@shared/types'
 import { Board } from './Board'
 import { Dashboard } from './Dashboard'
+import { OyaChat } from './OyaChat'
 import { ExplainPanel } from './ExplainPanel'
+import { installFocusGuard } from './focusGuard'
 import { FontDialog } from './FontDialog'
 import { PromptDialog } from './PromptDialog'
 import { SessionDialog, type SessionDialogInitial, type SessionDialogMode, type SessionDialogResult } from './SessionDialog'
@@ -67,6 +69,8 @@ export function App() {
   const visibleRef = useRef<string[]>([])
   /** ダッシュボードを出しているか（出しているあいだは、ウィンドウに戻っても既読にしない） */
   const dashboardRef = useRef(false)
+  /** キーボードの入力先にする端末（ダッシュボード・ボードを出しているあいだは無し） */
+  const focusTabRef = useRef<string | null>(null)
   const termsRef = useRef<HTMLDivElement>(null)
   const [conns, setConns] = useState<Record<string, ConnEvent>>({})
   const [dialog, setDialog] = useState<DialogState>(null)
@@ -80,6 +84,8 @@ export function App() {
   const [popped, setPopped] = useState<Record<string, true>>({})
   /** ダッシュボードを出しているか（端末の上に重ねて出す。保存しない） */
   const [dashboard, setDashboard] = useState(false)
+  /** 受付セッションごとの、チャットと端末のどちらを出しているか */
+  const [deskView, setDeskView] = useState<Record<string, 'chat' | 'term'>>({})
   /** ボード（状態ごとの列にカードを並べる）を出しているか */
   const [board, setBoard] = useState(false)
   /** ボードのカードから端末に来たか（端末の上に「ボードに戻る」を出す） */
@@ -189,6 +195,10 @@ export function App() {
   const selected = sessions.find((s) => s.id === selectedId) ?? null
   const activeTab = (s: SessionConfig): TabConfig => s.tabs.find((t) => t.id === activeTabs[s.id]) ?? s.tabs[0]
   const tab = selected ? activeTab(selected) : null
+  // 大家の受付セッションは、チャットの画面と端末の画面を切り替えられる（既定はチャット）
+  const isDesk = !!selected?.pcId && selected.labels?.owner === 'oya' && selected.labels?.role === 'desk'
+  const deskMode = selected ? (deskView[selected.id] ?? 'chat') : 'chat'
+  const chatShown = isDesk && deskMode === 'chat' && !!api.oyaChatThreads
   const tabId = tab?.id ?? null
   /** 表示しているタブが分割に入っていれば、その並び */
   const view = useMemo(() => {
@@ -204,6 +214,8 @@ export function App() {
   useEffect(() => {
     if (!loaded) return
     dashboardRef.current = dashboard || board
+    // 大家のチャットを出しているあいだは、入力欄がキーボードの入力先（後ろの端末には戻さない）
+    focusTabRef.current = dashboard || board || chatShown ? null : tabId
     if (board) {
       // ボードでは端末を出さないので、画面と出力は送ってもらわない（状態だけで動く）
       visibleRef.current = []
@@ -223,8 +235,17 @@ export function App() {
     api.reportSelected(selectedId, tabId, ids)
     visibleRef.current = ids
     if (document.hasFocus()) markRead(ids)
-    if (tabId) requestAnimationFrame(() => terminals.focus(tabId))
-  }, [selectedId, tabId, visibleKey, loaded, markRead, dashboard, board, allTabIds, panelTab])
+    if (tabId && !chatShown) requestAnimationFrame(() => terminals.focus(tabId))
+  }, [selectedId, tabId, visibleKey, loaded, markRead, dashboard, board, allTabIds, panelTab, chatShown])
+
+  // 端末以外（タブ・ボタンなど）にはフォーカスを渡さない
+  useEffect(
+    () =>
+      installFocusGuard(() => {
+        if (focusTabRef.current) terminals.focus(focusTabRef.current)
+      }),
+    [],
+  )
 
   // PC ごとに、グループとセッションを並べる
   const pcSections = useMemo(
@@ -601,6 +622,27 @@ export function App() {
                 {tab.command || info?.defaultShell}
               </span>
               <span className="bar-actions">
+                {isDesk && api.oyaChatThreads ? (
+                  <>
+                    <button
+                      className={`tool${deskMode === 'chat' ? ' on' : ''}`}
+                      onClick={() => setDeskView((v) => ({ ...v, [selected.id]: 'chat' }))}
+                      title="大家とチャットで話す"
+                    >
+                      チャット
+                    </button>
+                    <button
+                      className={`tool${deskMode === 'term' ? ' on' : ''}`}
+                      onClick={() => {
+                        setDeskView((v) => ({ ...v, [selected.id]: 'term' }))
+                        terminals.focus(tab.id)
+                      }}
+                      title="受付の Claude Code の画面を出す"
+                    >
+                      端末
+                    </button>
+                  </>
+                ) : null}
                 <button
                   className={`tool${explain ? ' on' : ''}`}
                   onClick={() => setExplain((v) => !v)}
@@ -637,6 +679,7 @@ export function App() {
         ) : null}
         {tab && explain ? <ExplainPanel tab={tab} committed={state} /> : null}
         <div className="terms" ref={termsRef}>
+          {isDesk && selected?.pcId ? <OyaChat pcId={selected.pcId} visible={chatShown} /> : null}
           {sessions.flatMap((s) =>
             s.tabs.map((t) => {
               const shown = s.id === selectedId

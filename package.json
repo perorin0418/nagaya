@@ -1,6 +1,6 @@
 {
   "name": "nagaya",
-  "version": "2.4.1",
+  "version": "2.5.1",
   "description": "Claude Code のセッションを並べて状態を監視するデスクトップアプリ",
   "author": "perorin0418",
   "license": "MIT",
@@ -18,6 +18,7 @@
     "build:service": "npm run build:web && vite build --config vite.sea.config.mts --mode service && node scripts/build-sea.mjs service",
     "build:cli": "vite build --config vite.sea.config.mts --mode cli && node scripts/build-sea.mjs cli",
     "build:box": "vite build --config vite.sea.config.mts --mode box && node scripts/build-sea.mjs box",
+    "build:oya": "vite build --config vite.sea.config.mts --mode oya && node scripts/build-sea.mjs oya",
     "build:pty-linux": "node scripts/build-pty-linux.mjs --install",
     "build:service-packages": "node scripts/build-service-packages.mjs",
     "build:release": "node scripts/build-release.mjs",
@@ -25,7 +26,7 @@
     "dev:web": "vite --config vite.web.config.mts",
     "dist:win": "electron-vite build && npm run build:web && electron-builder --win --x64",
     "dist:mac": "electron-vite build && npm run build:web && electron-builder --mac",
-    "dist:win:zip": "electron-vite build && npm run build:web && electron-builder --win zip --x64"
+    "dist:win:zip": "electron-vite build && npm run build:web && npm run build:cli && npm run build:oya && electron-builder --win zip --x64"
   },
   "dependencies": {
     "@xterm/addon-serialize": "^0.14.0",
@@ -48,7 +49,8 @@
     "react-dom": "^19.3.1",
     "typescript": "^7.0.2",
     "vite": "^8.3.8",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.0",
+    "yaml": "2.9.1"
   },
   "allowScripts": {
     "electron-winstaller": false,

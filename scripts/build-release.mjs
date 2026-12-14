@@ -5,8 +5,9 @@
 //   2. ブラウザ用の画面（dist-web）を 1 回だけ作る（Windows 版と nagaya-service の両方が使う）
 //   3. 次の 2 つを同時に進める（--serial なら順に）
 //      - Windows: electron-vite build → electron-builder（dist/nagaya-tray-<版>-win-x64.zip）
-//      - Linux など: nagaya-service → nagaya-cli → nagaya-box → rpm・deb（dist-service・dist-cli・dist-box）を、
-//        x64 と arm64 のそれぞれで作る（Windows 用の nagaya-cli・nagaya-box は x64 だけ）
+//      - Linux など: nagaya-service → nagaya-cli（arm64）→ nagaya-box → nagaya-oya（arm64）→ rpm・deb（dist-service・dist-cli・dist-box・dist-oya）を、
+//        x64 と arm64 のそれぞれで作る（Windows 用の nagaya-cli・nagaya-box・nagaya-oya は x64 だけ）
+//   nagaya-cli と大家デーモン（nagaya-oya）の x64 は、Windows 版（nagaya-tray の zip に入れる）と rpm・deb の両方が使うので、2 の後に 1 回だけ作る
 //        （同じ Node のキャッシュ（~/.cache/nagaya-build）を使うので、この中は順に進める）
 //
 // どれかが失敗したら、もう一方も止めて、終了コード 1 で終わる。各行の先頭に [win]・[linux] を付けて出す。
@@ -73,18 +74,23 @@ async function windows() {
 }
 
 async function linux() {
-  for (const target of ['service', 'cli', 'box']) {
+  for (const target of ['service', 'box']) {
     await run('linux', 'npx', ['vite', 'build', '--config', 'vite.sea.config.mts', '--mode', target])
     for (const arch of ['x64', 'arm64']) await run('linux', 'node', ['scripts/build-sea.mjs', target, '--arch', arch])
   }
+  for (const target of ['cli', 'oya']) await run('linux', 'node', ['scripts/build-sea.mjs', target, '--arch', 'arm64'])
   for (const arch of ['x64', 'arm64']) await run('linux', 'node', ['scripts/build-service-packages.mjs', '--arch', arch])
 }
 
 try {
   await installDeps()
   // 前の版のものが混ざらないように消す（dist-web は build:web が作り直す）
-  for (const d of ['dist', 'dist-service', 'dist-cli', 'dist-box']) rmSync(join(root, d), { recursive: true, force: true })
+  for (const d of ['dist', 'dist-service', 'dist-cli', 'dist-box', 'dist-oya']) rmSync(join(root, d), { recursive: true, force: true })
   await run('web', 'npx', ['vite', 'build', '--config', 'vite.web.config.mts'])
+  for (const target of ['cli', 'oya']) {
+    await run(target, 'npx', ['vite', 'build', '--config', 'vite.sea.config.mts', '--mode', target])
+    await run(target, 'node', ['scripts/build-sea.mjs', target, '--arch', 'x64'])
+  }
   if (serial) {
     await windows()
     await linux()

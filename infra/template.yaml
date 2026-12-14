@@ -244,6 +244,11 @@ Resources:
             ExpirationInDays: 1
             AbortIncompleteMultipartUpload:
               DaysAfterInitiation: 1
+          # 大家の、ほかの PC との依頼のやり取り（docs/oya.md）。中身は暗号文だけ。7 日で消す
+          - Id: expire-oya
+            Status: Enabled
+            Prefix: oya/
+            ExpirationInDays: 7
       # ブラウザ（サイト）から直接読み書きする。分割アップロードの部分の ETag を読めるようにする
       CorsConfiguration:
         CorsRules:
@@ -300,6 +305,16 @@ Resources:
                 Condition:
                   StringLike:
                     s3:prefix: ['box/*', 'shared/*']
+              # 大家デーモンが、ほかの PC と依頼・返事・ひな形の一覧をやり取りする（koya のロールには渡さない）
+              - Effect: Allow
+                Action: [s3:GetObject, s3:PutObject, s3:DeleteObject]
+                Resource: !Sub '${BoxBucket.Arn}/oya/*'
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt BoxBucket.Arn
+                Condition:
+                  StringLike:
+                    s3:prefix: 'oya/*'
 
   # koya は、置くことと、受け取り番号を知っているものを取ることだけ（一覧・削除はできない）
   BoxKoyaRole:

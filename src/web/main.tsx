@@ -108,6 +108,9 @@ async function boot(): Promise<void> {
     clipboardRead: async () => (await navigator.clipboard?.readText().catch(() => '')) ?? '',
   })
   const s3 = boxS3(site, keeper)
+  const openBox = s3 ? (ticket?: string) => showBox(s3(), ticket) : undefined
+  // 端末の引換券をクリックしたら、宅配ボックスの窓を開いて受け取る
+  terminals.setTicketHandler(openBox ?? null)
   window.nagaya = createRemoteApi({
     multi,
     logout: () => {
@@ -117,7 +120,8 @@ async function boot(): Promise<void> {
     },
     unlock: () => showUnlock(m),
     local,
-    openBox: s3 ? () => showBox(s3()) : undefined,
+    // サイドバーのボタンからは、引換券なしで開く（undefined のままなら、ボタンを出さない）
+    openBox: openBox && (() => openBox()),
     toggleVoice: voiceToggler(s3 ? s3KeytermStore(s3) : undefined),
   })
   // ブラウザのタブが隠れている（後ろのタブ・最小化）あいだは、画面と出力を止める

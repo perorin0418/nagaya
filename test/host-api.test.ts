@@ -31,6 +31,14 @@ describe('HostApi（ブラウザから呼べる機能）', () => {
     expect(t.updateAndRestart).toHaveBeenCalledTimes(1)
   })
 
+  it('大家の受付セッションの状態を聞き、作るように頼める', async () => {
+    const createOyaDesk = vi.fn(async () => ({ created: true, session: 's1', tab: 't1' }))
+    const api = new HostApi({ oyaDeskStatus: () => ({ available: true, exists: false }), createOyaDesk } as unknown as HostApiDeps)
+    await expect(api.call('oyaDeskStatus', [])).resolves.toEqual({ available: true, exists: false })
+    await expect(api.call('createOyaDesk', [])).resolves.toEqual({ created: true, session: 's1', tab: 't1' })
+    expect(createOyaDesk).toHaveBeenCalledTimes(1)
+  })
+
   it('知らない機能はエラーにする（Object の持ち物も呼ばせない）', async () => {
     const t = setup()
     await expect(t.api.call('nope', [])).rejects.toThrow('知らない機能です: nope')

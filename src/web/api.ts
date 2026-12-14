@@ -82,6 +82,7 @@ export function createRemoteApi(opts: RemoteApiOptions): NagayaApi {
   const rules = emitter<[RulesPayload]>()
   const layoutChanged = emitter<[Layout]>()
   const pcsChanged = emitter<[PcView[]]>()
+  const oyaChat = emitter<[string]>()
 
   const currentSettings = (): Settings => ({ theme: getTheme(), font, keepScreen })
 
@@ -103,10 +104,26 @@ export function createRemoteApi(opts: RemoteApiOptions): NagayaApi {
       settings.emit(currentSettings())
     },
     clipboard: (text) => void navigator.clipboard?.writeText(text).catch(() => undefined),
-    notice: (pcId, message, detail) => void alertDialog(`${multi.nameOf(pcId)}: ${message}`, detail),
+    oyaChat: (pcId) => oyaChat.emit(pcId),
+    notice: (pcId, message, detail, opts) => {
+      if (opts?.notify) notifyNotice(pcId, message, detail, opts.session)
+      else void alertDialog(`${multi.nameOf(pcId)}: ${message}`, detail)
+    },
   })
 
   const layout = (): Layout => multi.layout()
+
+  /** PC からの知らせ（大家の作業が終わったなど）を、ブラウザの通知で出す。通知を許していなければ出さない */
+  function notifyNotice(pcId: string, message: string, detail: string, sessionId: string | null): void {
+    if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return
+    const n = new Notification(`${multi.nameOf(pcId)}: ${message}`, { body: detail, tag: `notice-${pcId}-${message}` })
+    n.onclick = () => {
+      window.focus()
+      const s = sessionId ? layout().sessions.find((x) => x.id === sessionId) : undefined
+      if (s) select.emit(s.id, s.tabs[0]?.id ?? null)
+      n.close()
+    }
+  }
 
   /** 見ていないあいだに確認待ちになったら、ブラウザの通知を出す */
   function notifyBlocked(tabId: string): void {
@@ -337,6 +354,15 @@ export function createRemoteApi(opts: RemoteApiOptions): NagayaApi {
         update = null
       }
     }
+    // 大家の受付セッションを作れるか（古い版の PC は答えないので、そのときは項目を出さない）
+    let desk: { available: boolean; exists: boolean } | null = null
+    if (!pc.incompatible) {
+      try {
+        desk = await multi.rpc(pcId, 'oyaDeskStatus')
+      } catch {
+        desk = null
+      }
+    }
     const updateLabel = !update
       ? 'アップデートして再起動（確かめられませんでした）'
       : update.blocker
@@ -345,9 +371,23 @@ export function createRemoteApi(opts: RemoteApiOptions): NagayaApi {
     const picked = await showMenu<NonNullable<PcMenuAction>>([
       { label: 'この PC に新しいセッション…', value: { type: 'new-session' }, enabled: !pc.incompatible },
       { label: 'この PC に新しいグループ…', value: { type: 'new-group' }, enabled: !pc.incompatible },
+      ...(desk?.available
+        ? [{ label: desk.exists ? '大家の受付セッションを作る（もうあります）' : '大家の受付セッションを作る', value: { type: 'oya-desk' as const }, enabled: !desk.exists }]
+        : []),
       { separator: true },
       { label: updateLabel, value: { type: 'update' }, enabled: !!update && !update.blocker },
     ])
+    if (picked?.type === 'oya-desk') {
+      try {
+        const r = await multi.rpc<{ created: boolean; session: string; tab: string | null }>(pcId, 'createOyaDesk')
+        if (!r.created) await alertDialog('大家の受付セッションはもうあります', `「${pc.name}」の「大家の受付」を開いてください。`)
+        // 一覧が届いてから開く
+        else setTimeout(() => select.emit(r.session, r.tab), 300)
+      } catch (e) {
+        await alertDialog('大家の受付セッションを作れませんでした', (e as Error).message)
+      }
+      return null
+    }
     if (picked?.type !== 'update') return picked
     // 動いているタブの数（この PC のもの）
     const running = layout()
@@ -478,6 +518,11 @@ export function createRemoteApi(opts: RemoteApiOptions): NagayaApi {
     onSelectSession: select.on,
     onMenu: menu.on,
     onLayoutChanged: layoutChanged.on,
+    oyaChatThreads: (pcId) => multi.rpc(pcId, 'oyaChatThreads'),
+    oyaChatMessages: (pcId, thread) => multi.rpc(pcId, 'oyaChatMessages', thread),
+    oyaChatPost: (pcId, thread, text) => multi.rpc(pcId, 'oyaChatPost', thread, text),
+    oyaChatRemoveThread: (pcId, thread) => multi.rpc(pcId, 'oyaChatRemoveThread', thread),
+    onOyaChat: oyaChat.on,
 
     clipboardRead: async () => (await navigator.clipboard?.readText().catch(() => '')) ?? '',
     clipboardWrite: (text) => void navigator.clipboard?.writeText(text).catch(() => undefined),

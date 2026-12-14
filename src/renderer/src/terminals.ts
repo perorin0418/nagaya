@@ -16,6 +16,7 @@ import { DEFAULT_FONT, fontFamilyCss } from '@shared/font'
 import type { StreamAction, TabStatus } from '@shared/remote/protocol'
 import type { AgentState, FontSetting, RulesPayload, TabConfig } from '@shared/types'
 import { showMenu } from './menu'
+import { TicketLinkProvider, type TicketHandler } from './ticketLinks'
 import { onThemeChange, termTheme } from './termTheme'
 import { ensureWebFont, onWebFontLoaded } from './webfonts'
 
@@ -99,6 +100,8 @@ function openLink(uri: string): void {
 class TerminalManager {
   private entries = new Map<string, Entry>()
   private link: TerminalLink | null = null
+  /** 端末の引換券をクリックしたときの処理（宅配ボックスが使えないときは null） */
+  private ticketHandler: TicketHandler | null = null
   private states = new Map<string, AgentState>()
   private conns = new Map<string, ConnEvent>()
   private ruleErrors: string[] = []
@@ -155,6 +158,11 @@ class TerminalManager {
   /** PC とのやり取りを使い始める（App を出す前に呼ぶ） */
   connect(link: TerminalLink): void {
     this.link = link
+  }
+
+  /** 端末の引換券をクリックしたときの処理を決める（null ならリンクにしない） */
+  setTicketHandler(handler: TicketHandler | null): void {
+    this.ticketHandler = handler
   }
 
   // ---- PC から ----
@@ -298,6 +306,7 @@ class TerminalManager {
     term.loadAddon(fit)
     term.loadAddon(new Unicode11Addon())
     term.loadAddon(new WebLinksAddon((_e, uri) => openLink(uri)))
+    term.registerLinkProvider(new TicketLinkProvider(term, () => this.ticketHandler))
     term.unicode.activeVersion = '11' // 日本語・絵文字の幅を Claude Code の想定に合わせる
     term.open(el)
     term.write('\x1b[2m画面を受け取っています…\x1b[0m')

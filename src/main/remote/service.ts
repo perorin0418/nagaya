@@ -7,6 +7,7 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { dirname } from 'node:path'
+import { CredentialKeeper, credentialsFor, realFetch, type AwsCredentials } from '@shared/box/aws'
 import { EventsClient, type ConnectionState, type WebSocketCtor } from '@shared/remote/appsync'
 import { login, NewPasswordRequired, TokenKeeper, type FetchLike } from '@shared/remote/cognito'
 import { deriveKey, makeCheck, newSalt, securePubSub, type Envelope } from '@shared/remote/e2e'
@@ -79,6 +80,9 @@ function newPcId(): string {
 export class RemoteService {
   private data: RemoteFile
   private client: EventsClient | null = null
+  /** つないでいるあいだの ID トークン（大家に渡す AWS の権限をもらうのにも使う） */
+  private tokens: TokenKeeper | null = null
+  private awsKeeper: CredentialKeeper | null = null
   private relay: RemoteRelay | null = null
   private connection: ConnectionState = 'closed'
   private detail = ''
@@ -435,6 +439,8 @@ export class RemoteService {
         this.save()
       },
     )
+    this.tokens = keeper
+    this.awsKeeper = null
     const WS = this.deps.WebSocket ?? (globalThis.WebSocket as unknown as WebSocketCtor)
     const client = new EventsClient({
       httpHost: site.httpHost,
@@ -479,6 +485,8 @@ export class RemoteService {
     const client = this.client
     this.relay = null
     this.client = null
+    this.tokens = null
+    this.awsKeeper = null
     this.connection = 'closed'
     if (relay) {
       // 「いなくなった」を送ってから切る（送れなくても待たない）
@@ -487,6 +495,23 @@ export class RemoteService {
       client?.close()
     }
     this.emit()
+  }
+
+  /**
+   * 宅配ボックスのバケットを読み書きする一時的な AWS の権限（人のロール）。大家デーモンが、ほかの PC と
+   * 依頼をやり取りするのに使う（docs/oya.md）。リモート接続につないでいて、サイトに宅配ボックスがあるときだけ
+   */
+  async awsSession(): Promise<{ region: string; bucket: string; pcId: string; pcName: string } & AwsCredentials> {
+    const site = this.data.site
+    if (!site?.box) throw new Error('サイトに宅配ボックスがありません（infra/deploy.sh で配置し直してください）')
+    const tokens = this.tokens
+    if (!tokens) throw new Error('リモート接続につないでいません')
+    const box = site.box
+    this.awsKeeper ??= new CredentialKeeper(async () =>
+      credentialsFor({ region: site.region, identityPoolId: box.identityPoolId, userPoolId: site.userPoolId }, realFetch, await tokens.getToken()),
+    )
+    const c = await this.awsKeeper.get()
+    return { region: site.region, bucket: box.bucket, pcId: this.data.pcId, pcName: this.data.pcName, ...c }
   }
 
   // ---- この PC の nagaya から ----

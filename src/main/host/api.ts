@@ -22,6 +22,22 @@ export interface HostApiDeps {
   updateStatus(): Promise<UpdateStatus>
   /** 新しい版に更新して起動し直す（ダウンロードを始めたら返す。できなければエラー） */
   updateAndRestart(): Promise<{ version: string }>
+  /** 大家の受付セッション（docs/oya.md）。available: 大家が動いているか、exists: 受付セッションがあるか */
+  oyaDeskStatus(): OyaDeskStatus
+  /** 大家の受付セッションを作る（あれば作らない） */
+  createOyaDesk(): Promise<{ created: boolean; session: string; tab: string | null }>
+  /** 大家のチャット（docs/oya.md の「チャット画面」） */
+  oyaChat: {
+    threads(): unknown[]
+    messages(thread: string): unknown[]
+    post(thread: string | null, text: string): { thread: string }
+    removeThread(thread: string): void
+  }
+}
+
+export interface OyaDeskStatus {
+  available: boolean
+  exists: boolean
 }
 
 export interface UpdateStatus {
@@ -128,6 +144,12 @@ export class HostApi {
       setKeepScreen: (keep) => deps.setKeepScreen(keep === true),
       updateStatus: () => deps.updateStatus(),
       updateAndRestart: () => deps.updateAndRestart(),
+      oyaDeskStatus: () => deps.oyaDeskStatus(),
+      createOyaDesk: () => deps.createOyaDesk(),
+      oyaChatThreads: () => deps.oyaChat.threads(),
+      oyaChatMessages: (thread) => deps.oyaChat.messages(str(thread, 'スレッド')),
+      oyaChatPost: (thread, text) => deps.oyaChat.post(strOrNull(thread, 'スレッド'), str(text, 'メッセージ')),
+      oyaChatRemoveThread: (thread) => deps.oyaChat.removeThread(str(thread, 'スレッド')),
     }
   }
 

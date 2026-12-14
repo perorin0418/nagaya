@@ -43,6 +43,14 @@ win:
     - '!node_modules/node-pty/build/**'
     - '!node_modules/node-pty/prebuilds/{darwin,linux}-*/**'
     - '!node_modules/node-pty/prebuilds/win32-arm64/**'
+  # 操作のコマンド（docs/cli.md）と大家デーモン（docs/oya.md）を、nagaya-tray.exe と同じフォルダーに置く。
+  # 大家デーモンは、設定の場所に oya/ があれば、nagaya-tray が子プロセスとして動かす。
+  # npm run build:cli・build:oya で dist-cli/nagaya-cli.exe・dist-oya/nagaya-oya.exe を作っておく
+  extraFiles:
+    - from: dist-cli/nagaya-cli.exe
+      to: nagaya-cli.exe
+    - from: dist-oya/nagaya-oya.exe
+      to: nagaya-oya.exe
 nsis:
   oneClick: false
   perMachine: false

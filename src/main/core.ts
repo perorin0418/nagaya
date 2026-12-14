@@ -13,6 +13,12 @@ import { ControlServer } from './control/server'
 import { HostApi, type UpdateStatus } from './host/api'
 import { HostTerminals } from './host/terminals'
 import { logger } from './log'
+import { existsSync } from 'node:fs'
+import { OyaSupervisor } from './oya'
+import { deskSessionParams, deskTab, DESK_SESSION, initOya, oyaEnabled } from '../oya/setup'
+import { oyaPaths } from '../oya/files'
+import { chatStamp, listThreads, postUserMessage, readMessages, removeThread } from '../oya/chat'
+import { matchLabels } from './control/resolve'
 import { defaultShell, PtyManager } from './pty'
 import type { WebFiles } from './local/server'
 import { RemoteService, type SecretBox } from './remote/service'
@@ -44,6 +50,14 @@ export interface CoreOptions {
   log?(msg: string): void
   /** ローカル接続で配るブラウザ用の画面（dist-web）。なければ null */
   webFiles?(): WebFiles | null
+  /** 操作の窓口から知らせを頼まれた（トレイの通知を出すなど） */
+  onNotify?(n: { title: string; body: string; session: string | null }): void
+  /**
+   * 大家デーモン（nagaya-oya）の実行ファイル。あれば、起動したときに設定の場所の oya/ を用意し（初めてなら受付セッションも作る）、
+   * 子プロセスとして動かす（docs/oya.md）。
+   * 省くか null なら動かさない。操作の窓口を開かないとき（control: false）も動かさない
+   */
+  oyaExe?: string | null
 }
 
 /** 期限（expiresAt）を過ぎたセッションを確かめる間隔 */
@@ -76,7 +90,9 @@ export function createCore(o: CoreOptions) {
 
   const terminals: HostTerminals = new HostTerminals({
     pty: {
-      start: (cfg, cols, rows, reconnect) => ptys.start(cfg, cols, rows, reconnect),
+      // 端末の中のプログラムが、自分のセッションとタブを知れるようにする（大家の作業セッションなど。docs/oya.md）
+      start: (cfg, cols, rows, reconnect) =>
+        ptys.start(cfg, cols, rows, reconnect, { NAGAYA_SESSION_ID: store.tab(cfg.id)?.session.id ?? '', NAGAYA_TAB_ID: cfg.id }),
       write: (id, d) => ptys.write(id, d),
       resize: (id, c, r) => ptys.resize(id, c, r),
       kill: (id) => ptys.kill(id),
@@ -193,7 +209,31 @@ export function createCore(o: CoreOptions) {
     },
     updateStatus: () => o.updateStatus(),
     updateAndRestart: () => o.updateAndRestart(),
+    oyaDeskStatus: () => ({
+      available: oyaReady(),
+      exists: store.layout().sessions.some((s) => matchLabels(s, DESK_SESSION.labels)),
+    }),
+    oyaChat: {
+      threads: () => (oyaReady() ? listThreads(oyaPaths(o.dataDir)) : []),
+      messages: (thread) => (oyaReady() ? readMessages(oyaPaths(o.dataDir), thread) : []),
+      post: (thread, text) => {
+        if (!oyaReady()) throw new Error('大家が動いていません（大家デーモン nagaya-oya が見つかりません）')
+        return { thread: postUserMessage(oyaPaths(o.dataDir), thread, text).thread.id }
+      },
+      removeThread: (thread) => removeThread(oyaPaths(o.dataDir), thread),
+    },
+    createOyaDesk: async () => {
+      if (!oyaReady()) throw new Error('大家が動いていません（大家デーモン nagaya-oya が見つかりません）')
+      const r = (await controlApi.call('createSession', deskSessionParams(oyaPaths(o.dataDir)))) as { created: boolean; session: { id: string; tabs: { id: string }[] } }
+      if (r.created) coreLog('ブラウザから頼まれて、大家の受付セッションを作りました')
+      return { created: r.created, session: r.session.id, tab: r.session.tabs[0]?.id ?? null }
+    },
   })
+
+  /** 大家を使えるか（大家デーモンの実行ファイルがあり、oya/ を用意してある） */
+  function oyaReady(): boolean {
+    return !!o.oyaExe && existsSync(o.oyaExe) && oyaEnabled(o.dataDir)
+  }
 
   const remote: RemoteService = new RemoteService({
     file: join(o.dataDir, 'remote.json'),
@@ -234,9 +274,39 @@ export function createCore(o: CoreOptions) {
     forgetTab,
     subscribe,
     info: () => ({ platform: process.platform, version: o.version }),
+    notify: (n) => notify(n.title, n.body, n.session),
+    aws: () => remote.awsSession(),
   })
   const control = o.control === false ? null : new ControlServer({ dataDir: o.dataDir, api: controlApi, subscribe, version: o.version, log: coreLog })
   let expireTimer: ReturnType<typeof setInterval> | null = null
+  /** 大家のチャットが変わったかを見る（大家デーモンが別のプロセスから書くので、時刻のファイルを見る） */
+  let chatTimer: ReturnType<typeof setInterval> | null = null
+  let chatSeen = 0
+
+  /** 大家デーモンがあれば、oya/ を用意する。初めてなら受付セッションも作る（消されたものは作り直さない） */
+  function prepareOya(): void {
+    if (!o.oyaExe || !existsSync(o.oyaExe)) return
+    try {
+      const fresh = !oyaEnabled(o.dataDir)
+      const p = initOya(o.dataDir)
+      if (fresh) {
+        void controlApi.call('createSession', deskSessionParams(p)).then(
+          () => coreLog(`大家を用意し、受付セッションを作りました（${p.root}）`),
+          (e: Error) => coreLog(`大家の受付セッションを作れませんでした: ${e.message}`),
+        )
+      }
+    } catch (e) {
+      coreLog(`大家を用意できませんでした: ${(e as Error).message}`)
+    }
+  }
+
+  /** ブラウザに、窓ではなく通知で知らせる（大家の作業が終わったなど） */
+  function notify(title: string, body: string, session: string | null): void {
+    log.info(`知らせます: ${title}（${body.replace(/\n/g, ' ')}）`)
+    remote.event('notice', { message: title, detail: body, notify: true, session })
+    o.onNotify?.({ title, body, session })
+  }
+  const oya = control && o.oyaExe !== undefined ? new OyaSupervisor({ dataDir: o.dataDir, exe: o.oyaExe, log: (m) => logger('oya').info(m) }) : null
 
   // セッション一覧が変わったら、端末をそろえてブラウザに知らせる
   store.onSaved = () => {
@@ -296,6 +366,18 @@ export function createCore(o: CoreOptions) {
       if (control) {
         void control.start().then((ok) => {
           if (ok) coreLog(`操作の窓口を開きました（${control.path}）`)
+          // 大家デーモンは操作の窓口につなぐので、開いてから動かす
+          if (ok && oya) {
+            prepareOya()
+            oya.start()
+            chatSeen = chatStamp(oyaPaths(o.dataDir))
+            chatTimer = setInterval(() => {
+              const st = chatStamp(oyaPaths(o.dataDir))
+              if (st === chatSeen) return
+              chatSeen = st
+              remote.event('oya', { kind: 'chat' })
+            }, 1000)
+          }
         })
       }
     },
@@ -306,12 +388,29 @@ export function createCore(o: CoreOptions) {
       stopped = true
       log.info(`終わります（動いているタブ ${terminals.runningCount}）`)
       if (expireTimer) clearInterval(expireTimer)
+      if (chatTimer) clearInterval(chatTimer)
+      oya?.stop()
       control?.stop()
       saveScreens()
       terminals.stop()
       remote.shutdown()
       rules.close()
       ptys.killAll()
+    },
+
+    /**
+     * 大家の設定（oya/config.yaml）を変えた後に、今ある受付セッションのタブに当てて起動し直す。
+     * 受付セッションがなければ何もしない（false を返す）
+     */
+    async updateOyaDesk(): Promise<boolean> {
+      const s = store.layout().sessions.find((x) => matchLabels(x, DESK_SESSION.labels))
+      const tab = s?.tabs[0]
+      if (!tab) return false
+      const next = deskTab(oyaPaths(o.dataDir)).tab
+      store.updateTab({ ...tab, command: next.command, cwd: next.cwd, agent: next.agent })
+      await terminals.restart(tab.id)
+      coreLog(`大家の受付セッションの設定を変えて、起動し直しました（${next.command}）`)
+      return true
     },
 
     /** ブラウザに知らせる（更新に失敗したなど） */

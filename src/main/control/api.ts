@@ -28,9 +28,26 @@ export interface ControlApiDeps {
   /** 状態の変化などを受け取る（やめる関数を返す） */
   subscribe(cb: (e: ControlEvent) => void): () => void
   info(): { platform: string; version: string }
+  /** ブラウザ（と PC のトレイ）に知らせる。なければ notify は使えない */
+  notify?(n: { title: string; body: string; session: string | null }): void
+  /** 宅配ボックスのバケットを読み書きする一時的な AWS の権限（大家のほかの PC とのやり取り。docs/oya.md）。なければ使えない */
+  aws?(): Promise<AwsSession>
   now?: () => number
   /** 待つ（テストで差し替える） */
   sleep?: (ms: number) => Promise<void>
+}
+
+/** 宅配ボックスのバケットと、それを読み書きする一時的な権限（人のロール） */
+export interface AwsSession {
+  region: string
+  bucket: string
+  pcId: string
+  pcName: string
+  accessKeyId: string
+  secretAccessKey: string
+  sessionToken: string
+  /** 期限（ミリ秒の時刻） */
+  expiresAt: number
 }
 
 /** 理由の分かる失敗（CLI の終了コードにする） */
@@ -164,6 +181,23 @@ export class ControlApi {
 
     this.methods = {
       info: () => ({ ...deps.info(), protocol: CONTROL_PROTOCOL }),
+
+      /** ブラウザに知らせる（大家の作業が終わった・承認を待つ案がある、など） */
+      notify: (p) => {
+        if (!deps.notify) throw new ControlError('この中継機は知らせを出せません', 'bad-request')
+        const title = reqStr(p, 'title', '題名').slice(0, 200)
+        const body = (optStr(p, 'body') ?? '').slice(0, 2000)
+        const ref = optStr(p, 'session')
+        const session = ref ? (lookup(() => findSession(layout(), ref)).id) : null
+        deps.notify({ title, body, session })
+        return { notified: true }
+      },
+
+      /** 宅配ボックスのバケットを読み書きする一時的な権限（リモート接続にログインしていて、サイトに宅配ボックスがあるときだけ） */
+      aws: async () => {
+        if (!deps.aws) throw new ControlError('この中継機は AWS の権限を出せません', 'bad-request')
+        return await deps.aws()
+      },
 
       list: (p) => {
         const labels = optLabels(p, 'labels')
