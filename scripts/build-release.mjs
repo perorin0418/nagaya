@@ -69,6 +69,8 @@ async function installDeps() {
 }
 
 async function windows() {
+  // 読み上げの音声を MP3 にする ffmpeg（nagaya-tray.exe の横に置く）。作ってあれば作り直さない
+  await run('win', 'node', ['scripts/build-ffmpeg.mjs', '--target', 'win-x64', '--if-missing'])
   await run('win', 'npx', ['electron-vite', 'build'])
   await run('win', 'npx', ['electron-builder', '--win', 'zip', '--x64'])
 }

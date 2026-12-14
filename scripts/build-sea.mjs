@@ -4,7 +4,8 @@
 //
 //   node scripts/build-sea.mjs service
 //     Node の公式の Linux 用（LTS）に、束ねたプログラム・node-pty のビルド済みの部品（glibc 2.28 向け）・判定ルール・
-//     ブラウザ用の画面（dist-web。ローカル接続で配る。先に npm run build:web で作っておく）を埋め込む。
+//     ブラウザ用の画面（dist-web。ローカル接続で配る。先に npm run build:web で作っておく）・
+//     読み上げの音声を MP3 にする小さな ffmpeg（無ければ scripts/build-ffmpeg.mjs で作る）を埋め込む。
 //     出力: dist-service/nagaya-service-<版>-linux-x64
 //   node scripts/build-sea.mjs cli
 //     Node の公式の Linux 用と Windows 用に、束ねたプログラムだけを埋め込む（node-pty も判定ルールも要らない）。
@@ -194,8 +195,17 @@ if (target === 'service') {
   }
   walk(webDir, '')
   writeFileSync(join(out, 'web.json'), JSON.stringify(web))
+  // 読み上げの音声を MP3 にする ffmpeg と、そのライセンスの文
+  const ffmpeg = join(root, 'build', 'native', `linux-${arch}`, 'ffmpeg')
+  execFileSync('node', [join(root, 'scripts', 'build-ffmpeg.mjs'), '--target', `linux-${arch}`, '--if-missing'], { stdio: 'inherit' })
   const exe = join(out, `${name}-${pkg.version}-linux-${arch}`)
-  inject(node, base, exe, { 'pty.node': pty, 'rules.json': join(out, 'rules.json'), 'web.json': join(out, 'web.json') })
+  inject(node, base, exe, {
+    'pty.node': pty,
+    'rules.json': join(out, 'rules.json'),
+    'web.json': join(out, 'web.json'),
+    ffmpeg,
+    'FFMPEG-LICENSE.txt': join(dirname(ffmpeg), 'FFMPEG-LICENSE.txt'),
+  })
   console.log(`作りました: dist-service/${exe.split('/').pop()}（Node ${version}・glibc 2.28 以上の Linux ${arch}）`)
 } else if (arch !== 'x64') {
   // Windows 用は x64 だけなので、Linux 用だけを作る

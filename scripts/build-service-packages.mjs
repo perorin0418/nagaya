@@ -27,10 +27,13 @@ if (!NFPM_ARCH[arch]) {
 const exe = join(root, 'dist-service', `nagaya-service-${pkg.version}-linux-${arch}`)
 const cli = join(root, 'dist-cli', `nagaya-cli-${pkg.version}-linux-${arch}`)
 const oya = join(root, 'dist-oya', `nagaya-oya-${pkg.version}-linux-${arch}`)
+/** nagaya-service に埋め込んだ ffmpeg のライセンスの文（build:service が scripts/build-ffmpeg.mjs で作る） */
+const ffmpegLicense = join(root, 'build', 'native', `linux-${arch}`, 'FFMPEG-LICENSE.txt')
 for (const [f, cmd] of [
   [exe, 'build:service'],
   [cli, 'build:cli'],
   [oya, 'build:oya'],
+  [ffmpegLicense, 'build:service'],
 ]) {
   if (!existsSync(f)) {
     console.error(`先に npm run ${cmd}${arch === 'x64' ? '' : ` -- --arch ${arch}`} で ${f} を作ってください`)
@@ -54,7 +57,8 @@ writeFileSync(
     .replaceAll('${NAGAYA_ARCH}', NFPM_ARCH[arch])
     .replaceAll('${NAGAYA_EXE}', exe)
     .replaceAll('${NAGAYA_CLI}', cli)
-    .replaceAll('${NAGAYA_OYA}', oya),
+    .replaceAll('${NAGAYA_OYA}', oya)
+    .replaceAll('${NAGAYA_FFMPEG_LICENSE}', ffmpegLicense),
 )
 for (const packager of ['rpm', 'deb']) {
   execFileSync(nfpm, ['package', '--config', config, '--packager', packager, '--target', 'dist-service/'], { cwd: root, stdio: 'inherit' })

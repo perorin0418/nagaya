@@ -89,6 +89,9 @@ export interface StateEvent {
 
 type Listener<T> = (v: T) => void
 
+/** 選択範囲を解説して読み上げる処理（tab は選択のある端末のタブ） */
+export type SpeakHandler = (tab: string, text: string) => void
+
 /** 端末が自分で返す答え（カーソルの位置・端末の種類など）。PC の端末が答えるので、ブラウザからは送らない */
 const TERMINAL_REPLY = /^(\x1b\[\??[\d;]*[Rcn]|\x1b\[>[\d;]*c|\x1b\[\?[\d;]*u|\x1bP[\s\S]*\x1b\\|\x1b\][\s\S]*(\x07|\x1b\\)|\x1b\[[\d;]*t)$/
 
@@ -102,6 +105,8 @@ class TerminalManager {
   private link: TerminalLink | null = null
   /** 端末の引換券をクリックしたときの処理（宅配ボックスが使えないときは null） */
   private ticketHandler: TicketHandler | null = null
+  /** 選択範囲の読み上げ（使えないときは null） */
+  private speakHandler: SpeakHandler | null = null
   private states = new Map<string, AgentState>()
   private conns = new Map<string, ConnEvent>()
   private ruleErrors: string[] = []
@@ -163,6 +168,24 @@ class TerminalManager {
   /** 端末の引換券をクリックしたときの処理を決める（null ならリンクにしない） */
   setTicketHandler(handler: TicketHandler | null): void {
     this.ticketHandler = handler
+  }
+
+  setSpeakHandler(handler: SpeakHandler | null): void {
+    this.speakHandler = handler
+  }
+
+  /**
+   * 選択している文字を読み上げに回す（Ctrl+Shift+E）。最後に入力先になった端末の選択を優先し、
+   * なければ選択のある端末を探す。選択が無ければ false
+   */
+  speakSelection(): boolean {
+    if (!this.speakHandler) return false
+    const last = this.lastFocused ? this.entries.get(this.lastFocused) : undefined
+    const e = last?.term.hasSelection() ? last : [...this.entries.values()].find((x) => x.term.hasSelection())
+    const text = e?.term.getSelection() ?? ''
+    if (!e || text.trim() === '') return false
+    this.speakHandler(e.id, text)
+    return true
   }
 
   // ---- PC から ----
@@ -392,6 +415,9 @@ class TerminalManager {
     const action = await showMenu<NonNullable<TerminalMenuAction>>([
       { label: 'コピー', enabled: selection !== '', value: { type: 'copy' } },
       { label: '貼り付け', value: { type: 'paste' } },
+      ...(this.speakHandler
+        ? [{ label: '選択範囲を解説して読み上げる', enabled: selection.trim() !== '', value: { type: 'speak' } as const, hint: 'Ctrl+Shift+E' }]
+        : []),
       { separator: true },
       { label: '右に分割…', value: { type: 'split', dir: 'row' } },
       { label: '下に分割…', value: { type: 'split', dir: 'column' } },
@@ -405,6 +431,8 @@ class TerminalManager {
     } else if (action.type === 'paste') {
       await this.paste(e)
       e.term.focus()
+    } else if (action.type === 'speak') {
+      if (selection) this.speakHandler?.(e.id, selection)
     } else {
       this.paneMenuListeners.forEach((l) => l({ id: e.id, action }))
     }

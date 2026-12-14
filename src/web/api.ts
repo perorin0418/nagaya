@@ -30,6 +30,7 @@ import { getTheme, setTheme } from '../renderer/src/termTheme'
 import { terminals } from '../renderer/src/terminals'
 import { ensureWebFont } from '../renderer/src/webfonts'
 import type { MultiPc } from './multi'
+import type { Speaker } from './speech'
 
 const FONT_KEY = 'nagaya.font'
 const SELECTED_KEY = 'nagaya.selected'
@@ -69,6 +70,8 @@ export interface RemoteApiOptions {
   openBox?: () => void
   /** 音声入力の欄を、サイドバーの置き場に付ける。返す関数で外す */
   mountVoice?: (host: HTMLElement) => () => void
+  /** 選択範囲の読み上げ（≡ の「読み上げの設定…」と Ctrl+Shift+E） */
+  speaker?: Speaker
 }
 
 export function createRemoteApi(opts: RemoteApiOptions): NagayaApi {
@@ -163,6 +166,7 @@ export function createRemoteApi(opts: RemoteApiOptions): NagayaApi {
     | { k: 'keep' }
     | { k: 'reload-rules' }
     | { k: 'notify' }
+    | { k: 'speech' }
     | { k: 'logout' }
 
   async function showAppMenu(): Promise<void> {
@@ -188,6 +192,7 @@ export function createRemoteApi(opts: RemoteApiOptions): NagayaApi {
         })),
       },
       { label: '端末のフォント…', value: m('font-settings') },
+      ...(opts.speaker ? [{ label: '読み上げの設定…', value: { k: 'speech' } as AppMenuValue }] : []),
       { label: '終了したときの画面を次の起動でも出す（すべての PC）', checked: keepScreen, value: { k: 'keep' } },
       {
         label: notifySupported && Notification.permission === 'granted' ? '確認待ちの通知: オン' : '確認待ちを通知する…',
@@ -217,6 +222,9 @@ export function createRemoteApi(opts: RemoteApiOptions): NagayaApi {
       case 'notify':
         await Notification.requestPermission()
         break
+      case 'speech':
+        opts.speaker?.openSettings()
+        break
       case 'logout':
         if (
           opts.local
@@ -233,6 +241,13 @@ export function createRemoteApi(opts: RemoteApiOptions): NagayaApi {
     'keydown',
     (e) => {
       if (!e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey) return
+      // Ctrl+Shift+E: 選択範囲を解説して読み上げる
+      if (e.key.toLowerCase() === 'e' && opts.speaker) {
+        e.preventDefault()
+        e.stopPropagation()
+        if (!terminals.speakSelection()) opts.speaker.notice('読み上げる文字を、端末で選択してください')
+        return
+      }
       const action: Record<string, MenuAction | 'reload-rules'> = {
         o: 'toggle-dashboard',
         k: 'toggle-board',

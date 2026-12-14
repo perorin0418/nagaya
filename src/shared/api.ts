@@ -37,6 +37,8 @@ export type TabMenuAction = { type: 'edit' } | { type: 'duplicate' } | { type: '
 export type TerminalMenuAction =
   | { type: 'copy' }
   | { type: 'paste' }
+  /** 選択範囲を解説して読み上げる（ブラウザ版） */
+  | { type: 'speak' }
   | { type: 'split'; dir: SplitDir }
   | { type: 'unsplit' }
   | null

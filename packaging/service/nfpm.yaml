@@ -45,6 +45,11 @@ contents:
     dst: /usr/share/doc/nagaya-service/README.md
     file_info:
       mode: 0644
+  # nagaya-service に埋め込んだ ffmpeg（読み上げの音声を MP3 にする）のライセンスの文
+  - src: ${NAGAYA_FFMPEG_LICENSE}
+    dst: /usr/share/doc/nagaya-service/FFMPEG-LICENSE.txt
+    file_info:
+      mode: 0644
   - src: LICENSE
     dst: /usr/share/doc/nagaya-service/LICENSE
     file_info:
