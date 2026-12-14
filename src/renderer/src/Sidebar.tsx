@@ -401,9 +401,6 @@ export function Sidebar(p: Props) {
         </div>
       ) : null}
       {p.mountVoice ? <VoiceSlot mount={p.mountVoice} /> : null}
-      <div className="side-foot">
-        <div>ドラッグで並べ替え</div>
-      </div>
       {hover && hovered ? (
         <div className="tab-tip" style={{ top: hover.top, left: hover.left }} role="tooltip">
           {hovered.tabs.map((t) => {
