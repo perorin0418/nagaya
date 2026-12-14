@@ -4,7 +4,7 @@
  *
  * - 認識の部品は Moonshine Voice（public/moonshine/<版>/。出どころはそこの README.md）。
  *   認識は部品の Web Worker（SttWorkerHost）の中で動き、画面は固まらない
- * - モデル（Tiny 約 31 MB・Small 約 117 MB）は初回に https://download.moonshine.ai から取り、
+ * - モデル（「軽い」= Tiny 約 31 MB・「正確」= Small 約 117 MB）は初回に https://download.moonshine.ai から取り、
  *   ブラウザの Cache Storage に覚える（2 回目からはそこから読む）
  * - 部品はマルチスレッド版なので、ページがクロスオリジン分離（COOP/COEP のヘッダー）されている必要がある
  * - 登録した言葉（キーターム）を出やすくする。一覧はサイトに保存し、どのブラウザでも同じものを使う（KeytermStore。AWS のサイトでは S3）。
@@ -33,6 +33,7 @@ import { h } from './dom'
 const MOONSHINE_DIR = 'moonshine/0.1.6/'
 const MODEL_KEY = 'nagaya.voice.model'
 const SEND_KEY = 'nagaya.voice.send'
+const COLLAPSED_KEY = 'nagaya.voice.collapsed'
 
 
 // ---- 認識の部品（stt-worker-host.js）のうち、使うところの形 ----
@@ -157,6 +158,9 @@ class VoicePanel {
   private readonly termsStatus: HTMLElement
   private readonly termsSave: HTMLButtonElement
   private readonly termsReload: HTMLButtonElement
+  private readonly headBtn: HTMLButtonElement
+  private readonly headState: HTMLElement
+  private readonly body: HTMLElement
 
   private phase: Phase = 'idle'
   private host: SttWorkerHost | null = null
@@ -237,10 +241,29 @@ class VoicePanel {
       this.termsStatus.textContent = 'この画面（ローカル接続など）では一覧を保存できません。はじめの一覧を使います。'
     }
 
+    // 見出しを押すと開閉する（閉じても、話している途中なら聞き続ける）。開閉はブラウザごとに覚える
+    const chev = h('span', { class: 'voice-chev' })
+    chev.innerHTML =
+      '<svg class="chev open" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M3 1.5 6.5 5 3 8.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+    this.headState = h('span', { class: 'voice-head-state' })
+    this.headBtn = h(
+      'button',
+      { type: 'button', class: 'voice-head-btn', 'aria-expanded': 'true', title: 'クリックで開閉' },
+      chev,
+      h('h2', {}, '音声入力'),
+      this.headState,
+    )
+    keepTerminalFocus(this.headBtn)
+    this.headBtn.addEventListener('click', () => this.setCollapsed(!this.el.classList.contains('collapsed')))
+    this.body = h('div', { class: 'voice-body' })
+
     this.el = h(
       'section',
       { class: 'voice-panel', 'aria-label': '音声入力' },
-      h('header', { class: 'voice-head' }, h('h2', {}, '音声入力')),
+      h('header', { class: 'voice-head' }, this.headBtn),
+      this.body,
+    )
+    this.body.append(
       h('div', { class: 'voice-row' }, this.modelSelect, this.toggleBtn),
       this.progress,
       this.status,
@@ -275,6 +298,17 @@ class VoicePanel {
         h('pre', { class: 'voice-script' }, SAMPLE_SCRIPT),
       ),
     )
+    this.setCollapsed(readPref(COLLAPSED_KEY) === '1', false)
+    this.render()
+  }
+
+  /** 開閉する。remember が true なら、ブラウザに覚える */
+  private setCollapsed(collapsed: boolean, remember = true): void {
+    this.el.classList.toggle('collapsed', collapsed)
+    this.body.hidden = collapsed
+    this.headBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true')
+    this.headBtn.querySelector('.chev')?.classList.toggle('open', !collapsed)
+    if (remember) writePref(COLLAPSED_KEY, collapsed ? '1' : '0')
     this.render()
   }
 
@@ -550,6 +584,10 @@ class VoicePanel {
     this.toggleBtn.classList.toggle('listening', this.phase === 'listening')
     this.modelSelect.disabled = busy
     this.el.classList.toggle('listening', this.phase === 'listening')
+    // 閉じているときも、話している途中・準備中だと見出しで分かるようにする
+    this.headState.textContent = !this.el.classList.contains('collapsed')
+      ? ''
+      : this.phase === 'listening' ? '聞いています' : this.phase === 'loading' ? '準備中…' : this.phase === 'stopping' ? '止めています…' : ''
     this.renderPartial()
     this.showRtf()
   }

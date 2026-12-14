@@ -600,6 +600,38 @@ body.box-window {
   font-size: 13px;
   font-weight: 600;
 }
+.voice-head-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.voice-chev {
+  display: flex;
+}
+.voice-head-state {
+  margin-left: auto;
+  color: var(--red-fg);
+  font-size: 12px;
+}
+.voice-head-state:empty {
+  display: none;
+}
+.voice-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.voice-body[hidden] {
+  display: none;
+}
 .voice-row {
   display: flex;
   flex-wrap: wrap;
@@ -615,7 +647,7 @@ body.box-window {
   border-radius: 6px;
   padding: 5px 6px;
 }
-.voice-panel button:not(.voice-close) {
+.voice-panel button:not(.voice-close):not(.voice-head-btn) {
   border: 1px solid var(--border);
   background: transparent;
   border-radius: 6px;
