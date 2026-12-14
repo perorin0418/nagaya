@@ -10,7 +10,7 @@ import {
   type GroupableEntry,
 } from '@shared/dashboard'
 import type { SidebarSection } from '@shared/layout'
-import { STATE_LABEL, tabLabel, type AgentState, type SessionConfig, type TabConfig } from '@shared/types'
+import { STATE_LABEL, isOyaDesk, tabLabel, type AgentState, type SessionConfig, type TabConfig } from '@shared/types'
 import { StateBadge } from './StateBadge'
 import { terminals, type ConnEvent } from './terminals'
 
@@ -103,9 +103,9 @@ export function Dashboard(p: Props) {
   const [focusedId, setFocusedId] = useState<string | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
 
-  // サイドバーと同じ並び（折りたたんだグループの中も出す）
+  // サイドバーと同じ並び（折りたたんだグループの中も出す）。大家の受付セッションは出さない
   const items: Item[] = p.sections.flatMap((sec) =>
-    sec.sessions.flatMap((session) =>
+    sec.sessions.filter((session) => !isOyaDesk(session)).flatMap((session) =>
       session.tabs.map((tab) => ({
         session,
         tab,
