@@ -21,7 +21,19 @@ interface SaveFilePicker {
 }
 
 const WINDOW_NAME = 'nagaya-box'
-const WINDOW_FEATURES = 'popup,width=560,height=760'
+const WINDOW_WIDTH = 560
+const WINDOW_HEIGHT = 760
+
+/**
+ * 窓の大きさと位置。nagaya の画面の中央あたりに出す（位置を書かないと、ブラウザが画面の左上などに置く）。
+ * nagaya の画面より窓が大きいときは、上と左の端を nagaya の画面の端に合わせる。
+ * ブラウザによっては位置を無視する（Firefox の設定しだい。スマホは別のタブになる）
+ */
+function windowFeatures(): string {
+  const left = Math.round(window.screenX + Math.max(0, (window.outerWidth - WINDOW_WIDTH) / 2))
+  const top = Math.round(window.screenY + Math.max(0, (window.outerHeight - WINDOW_HEIGHT) / 2))
+  return `popup,width=${WINDOW_WIDTH},height=${WINDOW_HEIGHT},left=${left},top=${top}`
+}
 
 function human(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
@@ -56,20 +68,27 @@ function approxPlain(sealed: number): number {
 }
 
 let current: Window | null = null
+/** 開いている窓の「受け取る」に引換券を入れる */
+let fillTicket: ((ticket: string) => void) | null = null
 
-/** 宅配ボックスの窓を開く（開いていれば前に出す） */
-export function showBox(s3: S3Client): void {
+/**
+ * 宅配ボックスの窓を開く（開いていれば前に出す）。
+ * ticket を渡すと「受け取る」に入れて、荷物を確かめる（端末の引換券をクリックしたとき）
+ */
+export function showBox(s3: S3Client, ticket?: string): void {
   if (current && !current.closed) {
     current.focus()
+    if (ticket) fillTicket?.(ticket)
     return
   }
-  const win = window.open('', WINDOW_NAME, WINDOW_FEATURES)
+  const win = window.open('', WINDOW_NAME, windowFeatures())
   if (!win) {
     void alertDialog('宅配ボックスの窓を開けません', 'ブラウザがポップアップを止めました。このサイトのポップアップを許してから、もう一度開いてください。')
     return
   }
   current = win
   build(win, s3)
+  if (ticket) fillTicket?.(ticket)
 }
 
 /** 開いた窓の中に画面を作る */
@@ -105,7 +124,10 @@ function build(win: Window, s3: S3Client): void {
     closed = true
     themeWatch.disconnect()
     window.removeEventListener('pagehide', onMainHide)
-    if (current === win) current = null
+    if (current === win) {
+      current = null
+      fillTicket = null
+    }
   })
   const checkOpen = (): void => {
     if (closed) throw new BoxError('窓を閉じたので、やめました')
@@ -148,6 +170,8 @@ function build(win: Window, s3: S3Client): void {
 
   let parcel: Parcel | null = null
   let checked = ''
+  /** 確かめ終えたら「保存…」にフォーカスを移すか（引換券のクリックで開いたとき。Enter で保存できる） */
+  let focusSave = false
   /** 引換券が読める形になったら、荷物を確かめる（ファイル名と大きさを出す） */
   const check = (): void => {
     const text = extractTicket(ticketInput.value)
@@ -171,6 +195,8 @@ function build(win: Window, s3: S3Client): void {
         parcelBox.hidden = false
         recvStatus.textContent = ''
         saveBtn.disabled = false
+        if (focusSave) saveBtn.focus()
+        focusSave = false
       })
       .catch((err: unknown) => {
         if (checked !== text) return
@@ -179,7 +205,7 @@ function build(win: Window, s3: S3Client): void {
         recvError.textContent = message(err)
       })
   }
-  ticketInput.addEventListener('input', () => {
+  const onTicketInput = (): void => {
     if (!parseTicket(extractTicket(ticketInput.value))) {
       checked = ''
       parcel = null
@@ -190,7 +216,23 @@ function build(win: Window, s3: S3Client): void {
       return
     }
     check()
+  }
+  ticketInput.addEventListener('input', () => {
+    focusSave = false
+    onTicketInput()
   })
+  // 端末の引換券をクリックしたとき。受け取っている途中なら、入れ替えない
+  fillTicket = (ticket) => {
+    if (busy > 0) return
+    ticketInput.value = ticket
+    // 同じ引換券を確かめ終えていれば、そのまま保存できる
+    if (parcel && extractTicket(ticket) === checked) {
+      saveBtn.focus()
+      return
+    }
+    focusSave = true
+    onTicketInput()
+  }
   recvForm.addEventListener('submit', (e) => {
     e.preventDefault()
     const p = parcel
