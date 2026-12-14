@@ -176,7 +176,7 @@ SSH が不意に切れたとき（ssh の終了コードが **255** のとき）
 - 作業用のファイルは `%TEMP%\nagaya-update\` に置く（うまくいったら消す）
 - 各段階（ダウンロード・展開・更新役の起動・置き換え・起動し直し）と失敗の理由は、ログ（nagaya は `[update]`、更新役は `[update-helper]`）に残す。失敗のダイアログにもログの場所を出す
 - ファイルの読み書きは、asar の扱いのない fs（Electron の `original-fs`）で行う。Electron の fs は `app.asar` をアーカイブとして扱い、書き出せないため（2.4.0 で更新が失敗した原因）
-- リリースの前に、Windows で更新が最後まで通ることを確かめる（[docs/release.md](docs/release.md)）
+- 自動アップデートの処理を変えたリリースでは、出す前に、Windows で更新が最後まで通ることを確かめる（[docs/release.md](docs/release.md)）
 
 ### ログ
 

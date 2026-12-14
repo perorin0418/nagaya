@@ -1,6 +1,6 @@
 # リリースの手順
 
-リリースは、**Windows で「再起動して更新」が最後まで通ったことを確かめてから**出す。
+自動アップデートの処理を変えたときは、**Windows・Linux で更新が最後まで通ったことを確かめてから**出す（3・4）。
 2.3.0 と 2.4.0 では、本番と違う環境（素の Node・確かめていない）でしか試さずに出し、更新が壊れていた。
 
 - 2.3.0: nagaya から起動した PowerShell のスクリプトが動かなかった
@@ -27,7 +27,24 @@ npm run test:electron    # 更新・ログのテストを、Electron の中で�
 npm run build:release
 ```
 
-## 3. Windows で更新を試す（必ず行う）
+## 3・4 を行うとき
+
+前の版から、次のどれかを変えたときに行う（どちらも行う）。変えていなければ、3・4 は飛ばして 5 に進む。
+
+- 自動アップデートの処理: `src/main/update.ts`・`src/main/selfUpdate.ts`・`src/main/updateHelper.cjs`・`src/cli/serviceUpdate.ts`
+- 入れ方・起動のしかた: `packaging/`（systemd のユニット・`nfpm.yaml`・`postinstall.sh`・`preremove.sh`）・`electron-builder.yml`・
+  配布物の作り方（`scripts/build-*.mjs`・`vite.sea.config.mts`）
+- Electron・Node の版（2.4.0 のように、fs のふるまいが変わりうる）
+
+前の版から変えたかは、次で確かめる（何も出なければ変えていない。`package.json` は、Electron・Node の版の行だけを見る）。
+
+```bash
+git diff --stat v<前の版>..HEAD -- src/main/update.ts src/main/selfUpdate.ts src/main/updateHelper.cjs src/cli/serviceUpdate.ts \
+  packaging electron-builder.yml 'scripts/build-*.mjs' vite.sea.config.mts
+git diff v<前の版>..HEAD -- package.json | grep -E '"(electron|node)'
+```
+
+## 3. Windows で更新を試す（自動アップデートの処理を変えたとき）
 
 今のコード（候補）から、版だけを上げた zip へ、「再起動して更新」で上がることを確かめる。
 
@@ -58,7 +75,7 @@ npm run build:release
 
 失敗したら、`nagaya-tray.log` の `[update]` の行から原因を調べて直し、1 からやり直す。**通るまでリリースしない。**
 
-## 4. Linux（nagaya-service）で更新を試す（必ず行う）
+## 4. Linux（nagaya-service）で更新を試す（自動アップデートの処理を変えたとき）
 
 systemd の動く Linux で、rpm（または deb）で入れた候補から、版だけを上げたパッケージへ、ブラウザの「アップデートして再起動」で上がることを確かめる。
 
