@@ -150,6 +150,8 @@ run(
     '--disable-asm',
     '--disable-doc',
     '--disable-debug',
+    // make の最後の strip は、この PC の strip を使うので、CPU の違うもの（arm64）を扱えない。リンクの -s で縮めるので要らない
+    '--disable-stripping',
     '--disable-network',
     '--disable-ffplay',
     '--disable-ffprobe',
