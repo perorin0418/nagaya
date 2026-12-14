@@ -7,6 +7,7 @@ import {
   chunkCount,
   chunkRange,
   extractTicket,
+  findTickets,
   formatTicket,
   fromBase32,
   newTicket,
@@ -49,6 +50,24 @@ describe('Base32 と引換券', () => {
     expect(extractTicket(`nagaya-box pickup ${text}\n`)).toBe(text)
     expect(parseTicket(extractTicket(`  ${text.toLowerCase()} `))).not.toBeNull()
     expect(extractTicket('abc')).toBe('abc')
+  })
+
+  it('文の中の引換券をすべて探す（端末でクリックできるようにする）', () => {
+    const a = formatTicket(newTicket())
+    const b = formatTicket(newTicket())
+    expect(findTickets(`引換券: ${a}`)).toEqual([{ index: 5, ticket: a }])
+    expect(findTickets(`${a} と ${b}。`).map((f) => f.ticket)).toEqual([a, b])
+    expect(findTickets(`nagaya-box pickup ${a}.`).map((f) => f.ticket)).toEqual([a])
+    expect(findTickets(`「${a}」`).map((f) => f.ticket)).toEqual([a])
+    // パス・URL・長い英数字の一部は除く
+    expect(findTickets(`/tmp/${a}`)).toEqual([])
+    expect(findTickets(`https://example.com/x-${a}`)).toEqual([])
+    expect(findTickets(`${a}.bin`)).toEqual([])
+    expect(findTickets(`X${a}`)).toEqual([])
+    expect(findTickets(`${a}X`)).toEqual([])
+    // Base32 にない文字（U）が入ったものは引換券ではない
+    expect(findTickets('UUUUUU-UUUUUUUUUUUUUUUUUUUUUUUUUU')).toEqual([])
+    expect(findTickets('abc')).toEqual([])
   })
 
   it('ファイル名からパスや制御文字を除く', () => {

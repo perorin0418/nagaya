@@ -114,6 +114,19 @@ export function extractTicket(text: string): string {
   return m ? m[0] : text
 }
 
+/**
+ * 文の中の引換券を、出てくる順にすべて探す（端末の引換券をクリックできるようにするため）。
+ * 前後に英数字やパス・URL の一部になる文字（`/` `.` `-` `_`）が続くものは、別の文字列の一部とみなして除く
+ * （後ろの `.` は、文の終わりの句点として許す。`.` の後に英数字が続くときだけ除く）
+ */
+export function findTickets(text: string): { index: number; ticket: string }[] {
+  const found: { index: number; ticket: string }[] = []
+  for (const m of text.matchAll(/(?<![0-9A-Za-z/._-])[0-9A-Za-z]{6}-[0-9A-Za-z]{26}(?![0-9A-Za-z/_-]|\.[0-9A-Za-z])/g)) {
+    if (parseTicket(m[0])) found.push({ index: m.index, ticket: m[0] })
+  }
+  return found
+}
+
 // ---- 鍵 ----
 
 const enc = new TextEncoder()

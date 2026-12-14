@@ -104,6 +104,9 @@ async function boot(): Promise<void> {
     clipboardWrite: (text) => void navigator.clipboard?.writeText(text).catch(() => undefined),
     clipboardRead: async () => (await navigator.clipboard?.readText().catch(() => '')) ?? '',
   })
+  const openBox = boxOpener(site, keeper)
+  // 端末の引換券をクリックしたら、宅配ボックスの窓を開いて受け取る
+  terminals.setTicketHandler(openBox ?? null)
   window.nagaya = createRemoteApi({
     multi,
     logout: () => {
@@ -113,7 +116,8 @@ async function boot(): Promise<void> {
     },
     unlock: () => showUnlock(m),
     local,
-    openBox: boxOpener(site, keeper),
+    // サイドバーのボタンからは、引換券なしで開く（undefined のままなら、ボタンを出さない）
+    openBox: openBox && (() => openBox()),
   })
   // ブラウザのタブが隠れている（後ろのタブ・最小化）あいだは、画面と出力を止める
   const syncVisibility = (): void => m.setPaused(document.visibilityState === 'hidden')
@@ -131,18 +135,18 @@ async function boot(): Promise<void> {
 }
 
 /** 宅配ボックスの窓を開く関数（サイトに宅配ボックスがないとき・ローカル接続のときは undefined） */
-function boxOpener(site: SiteConfig | 'local', keeper: Awaited<ReturnType<typeof resume>>): (() => void) | undefined {
+function boxOpener(site: SiteConfig | 'local', keeper: Awaited<ReturnType<typeof resume>>): ((ticket?: string) => void) | undefined {
   if (site === 'local' || !site.box || !keeper) return undefined
   const box = site.box
   let s3: S3Client | null = null
-  return () => {
+  return (ticket) => {
     s3 ??= new S3Client(
       { region: site.region, bucket: box.bucket },
       new CredentialKeeper(async () =>
         credentialsFor({ region: site.region, identityPoolId: box.identityPoolId, userPoolId: site.userPoolId }, realFetch, await keeper.getToken()),
       ),
     )
-    showBox(s3)
+    showBox(s3, ticket)
   }
 }
 
