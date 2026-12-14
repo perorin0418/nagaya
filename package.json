@@ -26,7 +26,8 @@
     "dev:web": "vite --config vite.web.config.mts",
     "dist:win": "electron-vite build && npm run build:web && electron-builder --win --x64",
     "dist:mac": "electron-vite build && npm run build:web && electron-builder --mac",
-    "dist:win:zip": "electron-vite build && npm run build:web && npm run build:cli && npm run build:oya && electron-builder --win zip --x64"
+    "dist:win:zip": "electron-vite build && npm run build:web && npm run build:cli && npm run build:oya && npm run build:ffmpeg -- --target win-x64 --if-missing && electron-builder --win zip --x64",
+    "build:ffmpeg": "node scripts/build-ffmpeg.mjs"
   },
   "dependencies": {
     "@xterm/addon-serialize": "^0.14.0",

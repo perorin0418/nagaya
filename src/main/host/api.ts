@@ -4,6 +4,7 @@
  * 引数はブラウザから届くので、形を確かめてから使う。
  */
 import type { DetectResult } from '@shared/detect'
+import type { SpeakersResult, SpeechJobStatus } from '@shared/speech'
 import type { Layout, NewSessionInput, NewTabInput, PaneNode, SessionMeta, SplitDir, TabConfig } from '@shared/types'
 import type { SessionStore } from '../store'
 import type { RulesLoader } from '../rules'
@@ -32,6 +33,13 @@ export interface HostApiDeps {
     messages(thread: string): unknown[]
     post(thread: string | null, text: string): { thread: string }
     removeThread(thread: string): void
+  }
+  /** 選択範囲の読み上げ（src/main/speech.ts） */
+  speech: {
+    start(selection: string): { id: string }
+    status(id: string): SpeechJobStatus
+    part(id: string, i: number): string
+    speakers(url?: unknown): Promise<SpeakersResult>
   }
 }
 
@@ -142,6 +150,15 @@ export class HostApi {
 
       getSettings: () => ({ keepScreen: store.settings.keepScreen }),
       setKeepScreen: (keep) => deps.setKeepScreen(keep === true),
+      getSpeechSettings: () => store.speech,
+      setSpeechSettings: (v) => store.setSpeech(obj(v, '読み上げの設定')),
+      speechSpeakers: (url) => deps.speech.speakers(url),
+      speakStart: (text) => deps.speech.start(str(text, '選択した文字')),
+      speakStatus: (id) => deps.speech.status(str(id, '読み上げ')),
+      speakPart: (id, i) => {
+        if (!Number.isInteger(i)) throw new Error('音声の番号が数ではありません')
+        return deps.speech.part(str(id, '読み上げ'), i as number)
+      },
       updateStatus: () => deps.updateStatus(),
       updateAndRestart: () => deps.updateAndRestart(),
       oyaDeskStatus: () => deps.oyaDeskStatus(),

@@ -5,7 +5,7 @@
  * その PC の /ws に WebSocket で直接つなぐ（AWS を通さない）。
  * サイドバーのいちばん上の階層が PC になる。
  * 幅が狭い画面（スマホ）では、下にキーの列を出す。
- * 音声入力（voice.ts）は、ブラウザ版だけのもの
+ * 音声入力（voice.ts）と選択範囲の読み上げ（speech.ts）は、ブラウザ版だけのもの
  */
 import '@xterm/xterm/css/xterm.css'
 import '../renderer/src/styles.css'
@@ -25,6 +25,7 @@ import { startControlLock } from './control'
 import { browserKeyStore } from './keystore'
 import { LocalClient, localWsUrl } from './local'
 import { MultiPc } from './multi'
+import { createSpeaker } from './speech'
 import { showUnlock } from './unlock'
 import { voiceMounter } from './voice'
 
@@ -111,6 +112,9 @@ async function boot(): Promise<void> {
   const openBox = s3 ? (ticket?: string) => showBox(s3(), ticket) : undefined
   // 端末の引換券をクリックしたら、宅配ボックスの窓を開いて受け取る
   terminals.setTicketHandler(openBox ?? null)
+  // 端末で選んだ文字を、PC で解説文にして読み上げる
+  const speaker = createSpeaker(m)
+  terminals.setSpeakHandler((tab, text) => speaker.speak(tab, text))
   window.nagaya = createRemoteApi({
     multi,
     logout: () => {
@@ -123,6 +127,7 @@ async function boot(): Promise<void> {
     // サイドバーのボタンからは、引換券なしで開く（undefined のままなら、ボタンを出さない）
     openBox: openBox && (() => openBox()),
     mountVoice: voiceMounter(s3 ? s3KeytermStore(s3) : undefined),
+    speaker,
   })
   // ブラウザのタブが隠れている（後ろのタブ・最小化）あいだは、画面と出力を止める
   const syncVisibility = (): void => m.setPaused(document.visibilityState === 'hidden')

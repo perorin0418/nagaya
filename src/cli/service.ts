@@ -19,10 +19,11 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createCore } from '../main/core'
 import { siblingOyaExe } from '../main/oya'
+import { siblingFfmpeg } from '../main/speech'
 import { ask } from './prompt'
 import { configureLog, logger, logUncaught } from '../main/log'
 import { CLI_NAME, serviceDataDir } from '../main/paths'
-import { bundledRulesDir, bundledWebFiles, isSingleExecutable } from './native'
+import { bundledFfmpeg, bundledRulesDir, bundledWebFiles, isSingleExecutable } from './native'
 import { applyUpdate, EXIT_FOR_UPDATE, ServiceUpdater } from './serviceUpdate'
 import type { FetchLike } from '@shared/remote/cognito'
 
@@ -61,6 +62,8 @@ function makeCore(onStatus?: () => void, control = false) {
     control,
     // 大家デーモン（rpm・deb では /usr/bin/nagaya-oya）。設定の場所に oya/ があれば動かす
     oyaExe: control ? siblingOyaExe(process.execPath) : undefined,
+    // 読み上げの音声を MP3 にする ffmpeg（実行ファイルに埋め込んだもの。node で動かすときは環境変数 NAGAYA_FFMPEG か PATH）
+    ffmpegExe: bundledFfmpeg() ?? siblingFfmpeg(process.execPath),
     log,
     dataDir: dataDir(),
     bundledRules: bundledRulesDir(existsSync(join(here, 'rules')) ? join(here, 'rules') : join(here, '..', 'rules')),

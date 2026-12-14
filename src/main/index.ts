@@ -24,6 +24,7 @@ import type { RemoteLoginInput } from '@shared/types'
 import icon from '../../resources/icon.png?asset'
 import { createCore } from './core'
 import { siblingOyaExe } from './oya'
+import { siblingFfmpeg } from './speech'
 import { OyaTray } from './oyaTray'
 import { PENDING_TITLE } from '../oya/daemon'
 import { dirWebFiles } from './local/server'
@@ -104,6 +105,8 @@ function main(): void {
     },
     // 大家デーモン（配布物では nagaya-tray.exe と同じフォルダーの nagaya-oya.exe。Windows 用だけ同梱）。設定の場所に oya/ があれば動かす
     oyaExe: app.isPackaged ? siblingOyaExe(process.execPath) : (process.env.NAGAYA_OYA ?? null),
+    // 読み上げの音声を MP3 にする ffmpeg（配布物では nagaya-tray.exe と同じフォルダーの ffmpeg.exe。Windows 用だけ同梱）
+    ffmpegExe: siblingFfmpeg(process.execPath),
     // 大家の作業が終わったなどの知らせは、ブラウザに加えて OS の通知でも出す（承認を待つ案はトレイの見張りが出す）
     onNotify: (n) => {
       if (n.title !== PENDING_TITLE) oyaTray.toast(n.title, n.body)

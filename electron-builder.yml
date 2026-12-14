@@ -51,6 +51,12 @@ win:
       to: nagaya-cli.exe
     - from: dist-oya/nagaya-oya.exe
       to: nagaya-oya.exe
+    # 選択範囲の読み上げで、音声を MP3 にする小さな ffmpeg（WAV → MP3 だけ）とライセンスの文。
+    # Linux で node scripts/build-ffmpeg.mjs --target win-x64 を実行して作っておく
+    - from: build/native/win-x64/ffmpeg.exe
+      to: ffmpeg.exe
+    - from: build/native/win-x64/FFMPEG-LICENSE.txt
+      to: FFMPEG-LICENSE.txt
 nsis:
   oneClick: false
   perMachine: false

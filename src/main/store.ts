@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname } from 'node:path'
 import { DEFAULT_FONT, normalizeFont } from '@shared/font'
 import { moveGroup, moveSession, removeGroup } from '@shared/layout'
+import { normalizeSpeechSettings, type SpeechSettings } from '@shared/speech'
 import { normalizeSplits, renameTabs, splitTab, unsplitTab } from '@shared/split'
 import type {
   FontSetting,
@@ -31,6 +32,8 @@ interface StoreFile {
   sessions: SessionConfig[]
   selectedId: string | null
   settings: Settings
+  /** 選択範囲の読み上げの設定（README の「選択範囲の読み上げ」） */
+  speech: SpeechSettings
 }
 
 const THEMES: ThemeSetting[] = ['system', 'light', 'dark']
@@ -50,6 +53,7 @@ export class SessionStore {
     sessions: [],
     selectedId: null,
     settings: { theme: 'system', font: { ...DEFAULT_FONT }, keepScreen: true },
+    speech: normalizeSpeechSettings(null),
   }
 
   /** 保存したとき（セッション一覧などが変わったとき）に呼ぶ */
@@ -144,6 +148,16 @@ export class SessionStore {
   setKeepScreen(keep: boolean): void {
     this.data.settings.keepScreen = keep === true
     this.save()
+  }
+
+  get speech(): SpeechSettings {
+    return { ...this.data.speech }
+  }
+
+  setSpeech(v: unknown): SpeechSettings {
+    this.data.speech = normalizeSpeechSettings(v)
+    this.save()
+    return this.speech
   }
 
   /** すべてのタブの id */
@@ -401,5 +415,6 @@ export function parseStore(raw: Record<string, unknown>): StoreFile {
       font: normalizeFont(settings.font),
       keepScreen: settings.keepScreen !== false,
     },
+    speech: normalizeSpeechSettings(raw.speech),
   }
 }

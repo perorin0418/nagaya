@@ -95,6 +95,26 @@ export function bundledWebFiles(fallback: string): WebFiles | null {
   }
 }
 
+/**
+ * 埋め込んだ ffmpeg（選択範囲の読み上げで、音声を MP3 にする。scripts/build-ffmpeg.mjs で作る）を書き出して、その場所を返す。
+ * ライセンスの文（FFMPEG-LICENSE.txt）も同じ置き場（~/.cache/nagaya-service/）に書き出す。実行ファイルでないとき・埋め込んでいないときは null
+ */
+export function bundledFfmpeg(): string | null {
+  const s = sea()
+  if (!s) return null
+  try {
+    const file = extract(s, 'ffmpeg')
+    try {
+      extract(s, 'FFMPEG-LICENSE.txt')
+    } catch {
+      // ライセンスの文が無くても、ffmpeg は使える
+    }
+    return file
+  } catch {
+    return null
+  }
+}
+
 /** 1 つの実行ファイルとして動いているか */
 export function isSingleExecutable(): boolean {
   return sea() !== null

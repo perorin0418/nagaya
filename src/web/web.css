@@ -758,3 +758,98 @@ body.box-window {
 .voice-dev-row button[hidden] {
   display: none;
 }
+
+/* ---- 選択範囲の読み上げ（src/web/speech.ts） ---- */
+.speak-panel {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  width: min(360px, calc(100vw - 32px));
+  box-sizing: border-box;
+  padding: 8px 10px 10px 12px;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--blue);
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.2);
+  font-size: 13px;
+  z-index: 60;
+}
+.speak-panel[hidden] {
+  display: none;
+}
+.speak-panel.error {
+  border-left-color: var(--red-fg);
+}
+.speak-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.speak-status {
+  flex: 1;
+  color: var(--text2);
+  font-size: 12px;
+}
+.speak-panel.error .speak-status {
+  color: var(--red-fg);
+}
+.speak-close {
+  border: none;
+  background: transparent;
+  color: var(--text2);
+  font-size: 16px;
+  line-height: 1;
+  padding: 2px 4px;
+  cursor: pointer;
+}
+.speak-text {
+  margin-top: 4px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.speak-text[hidden] {
+  display: none;
+}
+@media (max-width: 720px), (pointer: coarse) {
+  body.has-key-bar .speak-panel {
+    bottom: 56px;
+  }
+}
+.dialog.speak-settings textarea {
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 8px;
+  min-width: 0;
+  resize: vertical;
+}
+.dialog.speak-settings label {
+  align-items: start;
+}
+.dialog.speak-settings label span {
+  padding-top: 6px;
+}
+
+.dialog.speak-settings .speak-speaker {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+.dialog.speak-settings .speak-speaker select {
+  flex: 1;
+  min-width: 0;
+}
+.dialog.speak-settings .speak-reload {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  border-radius: 6px;
+  padding: 4px 10px;
+  cursor: pointer;
+}

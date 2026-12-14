@@ -98,7 +98,7 @@
 
 ### 分割
 
-- 端末を右クリックするとメニューが出る:「コピー・貼り付け・右に分割・下に分割・分割から外す」
+- 端末を右クリックするとメニューが出る:「コピー・貼り付け・選択範囲を解説して読み上げる（下の「選択範囲の読み上げ」）・右に分割・下に分割・分割から外す」
 - 「右に分割…」「下に分割…」で、右クリックした端末の設定を写したダイアログが開く（「新しいタブ」と同じ）。
   作ると新しいタブができ、右クリックした端末の右（下）に並べて表示する。分割の1枚1枚がタブ1枚にあたる
 - 並んでいるタブのどれかを選ぶと、組ごと表示する。クリックした端末が操作の対象になり、青い枠が付く。
@@ -265,7 +265,7 @@ AWS に自前のサーバーは置かない。PC からの通信は外向きの 
   - 新しいセッションのダイアログで、作る PC を選べる（PC が 2 台以上のとき）。セッションは PC をまたいで移せない
   - サイドバー左上の **≡** が、以前のメニューバーの代わり（新しいセッション・ダッシュボード・テーマ・フォント・通知・ログアウトなど）
   - 右クリックのメニュー（セッション・タブ・グループ・端末）も同じ
-  - ショートカットは、ブラウザが使うキーとぶつからないものに変えた: ダッシュボード Ctrl+Shift+O、判定の詳細 Ctrl+Shift+D、画面の保存 Ctrl+Shift+S（ダウンロードになる）、ルールの再読み込み Ctrl+Shift+R、前後のセッション Ctrl+Shift+↑↓、前後のタブ Ctrl+Shift+←→
+  - ショートカットは、ブラウザが使うキーとぶつからないものに変えた: ダッシュボード Ctrl+Shift+O、判定の詳細 Ctrl+Shift+D、画面の保存 Ctrl+Shift+S（ダウンロードになる）、ルールの再読み込み Ctrl+Shift+R、前後のセッション Ctrl+Shift+↑↓、前後のタブ Ctrl+Shift+←→、選択範囲の読み上げ Ctrl+Shift+E
   - テーマ・フォントはブラウザごとに覚える。「終了したときの画面を次の起動でも出す」は PC の設定（≡ から変えるとすべての PC に効く）
   - 端末のフォントは Google Fonts の Web フォントから選ぶ（JetBrains Mono・Fira Code など。既定は JetBrains Mono）。どの端末でも同じに出る。日本語は BIZ UDGothic（Web フォント）で出す。
     「その他」で名前を書けば、そのブラウザの端末に入っているフォントも使える
@@ -364,6 +364,44 @@ Claude が `nagaya-box drop`・`pickup` を実行し、引換券を写し間違�
   - ローカル接続（LAN）の画面・宅配ボックスの無いサイトでは保存できず、はじめの一覧を使う
 - マイクを使うので、初めて「話す」を押したときにブラウザが許可を求める
 - モデルはブラウザのメモリに載る（「正確」は 100 MB 以上）。スマホでは「軽い」を使う
+
+### 選択範囲の読み上げ（ブラウザ版）
+
+端末で選んだ文字（コマンド・エラーコード・知らない単語など）を、PC（中継機）で短い解説文にして、[VOICEVOX](https://voicevox.hiroshiba.jp/) の声で読み上げる。
+解説文は画面の右下にも出す（聞き逃したとき用）。
+
+```
+ブラウザ（選んだ文字） ──> PC の nagaya（中継機） ──> 解説を作るコマンド（既定は claude -p）
+                                                  ──> VOICEVOX ENGINE（解説文 → 音声）
+ブラウザ（音声を鳴らす） <── PC の nagaya（音声を分けて返す）
+```
+
+- **使い方**: 端末で文字を選び、右クリックの「選択範囲を解説して読み上げる」か **Ctrl+Shift+E**。読み上げ中にもう一度頼むと、前のものを止めて新しいものを読む。右下の欄の「×」で止める
+- **解説を作るのは、そのタブの PC**。PC でシェルを通してコマンドを動かし、標準入力に「指示文 + 選択した文字」を渡して、標準出力を解説文にする
+  （Linux・macOS はセッションと同じログインシェル、Windows は cmd.exe）。90 秒で終わらなければ止める
+- **音声を作るのも PC**。PC から VOICEVOX ENGINE の `/audio_query` と `/synthesis` を呼ぶ
+- **VOICEVOX の自動起動**: 解説文を作るあいだに `/version` で動いているかを確かめ、動いていなければ PC が起動して、応答するまで最大 90 秒待つ（右下に「VOICEVOX を起動しています…」と出る）
+  - 起動するのは、VOICEVOX の URL がこの PC（`127.0.0.1`・`localhost`）のときだけ。ほかの PC の VOICEVOX は、そちらで動かしておく
+  - 起動のしかた（設定の「起動するコマンド」が空のとき）: Windows は VOICEVOX のアプリに入っているエンジン（`%LOCALAPPDATA%\Programs\VOICEVOX\vv-engine\run.exe`）。
+    見つからなければ（Windows 以外も）`docker`・`podman`・`nerdctl` の順に探し、公式のコンテナ（`voicevox/voicevox_engine:cpu-latest`、名前 `nagaya-voicevox`、`127.0.0.1` のポートだけに出す）を動かす
+  - 「起動するコマンド」を書けば、それをシェルで動かす（VOICEVOX をほかの場所に入れたときなど）
+  - 起動したものは nagaya を終えても動き続ける（止めるときは、VOICEVOX を終了するか `docker stop nagaya-voicevox`）
+  - コンテナは、初回はイメージの取得に数分かかり、90 秒では間に合わないことがある。そのときは少し待ってから読み上げ直す（60 秒のあいだは起動し直さずに待つ）
+- **設定**（≡ →「読み上げの設定…」。PC ごとに PC が覚える。PC が 2 台以上なら、窓でどの PC かを選ぶ）:
+  - 解説を作るコマンド（既定 `claude -p`）・指示文・VOICEVOX の URL（既定 `http://127.0.0.1:50021`）・話者（PC が VOICEVOX から読んだキャラクターとスタイルの一覧から選ぶ。既定はずんだもん（ノーマル）。VOICEVOX が動いていなければ、自動起動の設定に従って起動してから一覧を出す。URL を変えたら「読み直す」）・話す速さ（既定 1.2）・
+    VOICEVOX の自動起動（既定はオン）と起動するコマンド（既定は空 = 自動）
+  - コマンドは、標準入力で文を受け取って標準出力に返すものなら何でもよい（ローカルの LLM を呼ぶスクリプトなど）
+- **断るもの**: 500 文字を超える選択と、秘密らしい文字列（秘密鍵・AWS のアクセスキー・GitHub のトークン・`password=…` など）を含む選択は、コマンドに渡さずに断る。
+  見分けは文字の形で決めているだけなので、見逃すこともある。既定の `claude -p` では、選んだ文字が Anthropic に送られることに気をつける
+- 解説文は 300 文字までで切る
+- **音声の形式**: PC が VOICEVOX の WAV を ffmpeg で MP3（48 kbps）にしてから送る（約 8 分の 1。8 秒の解説で約 47 KB）。
+  メッセージ 1 件の大きさに上限があるので、64 KB ずつに分けて受け取る（10 秒ほどまでなら 1 件）
+  - ffmpeg は、nagaya-tray（Windows）は `nagaya-tray.exe` の横の `ffmpeg.exe`、nagaya-service は実行ファイルに埋め込んだもの（`~/.cache/nagaya-service/` に書き出す）を使う。
+    どちらも WAV → MP3 の機能だけを入れた小さなもの（`scripts/build-ffmpeg.mjs`。FFmpeg と LAME。LGPL。ライセンスの文は `FFMPEG-LICENSE.txt`）
+  - 同梱のものが無いとき（macOS・開発中）は PATH の `ffmpeg` を使う。環境変数 `NAGAYA_FFMPEG` で場所を決めることもできる。
+    どれも無いか、変換に失敗したときは、WAV のまま送る（読み上げはできる。ログの `[speech]` に理由を書く）
+- 始めるのは主導権を持つブラウザだけ（コマンドを動かすため）。古い PC の nagaya では使えない（「知らない機能です」と出る）
+- 音は Web Audio で鳴らす。iPhone などでは、消音モードだと鳴らないことがある
 
 ### ローカル接続（LAN）
 
@@ -531,6 +569,8 @@ src/
     selfUpdate.ts  再起動して更新（zip のダウンロードと、上書きする PowerShell のスクリプト）
     rules.ts    判定ルールの読み込みと監視
     update.ts   新しい版の確認（GitHub のリリースを定期的に見る）
+    speech.ts   選択範囲の読み上げ（解説を作るコマンドの実行と、VOICEVOX ENGINE の呼び出し・MP3 への変換）
+    voicevox.ts VOICEVOX ENGINE が動いていなければ起動する（アプリのエンジン・コンテナ・決めたコマンド）
     host/       端末（terminals.ts: 画面のない xterm で判定・復元・再接続）と、ブラウザから呼べる機能（api.ts）
     remote/     リモートの中継機（relay.ts: AppSync Events との中継、service.ts: 設定・ログイン・接続）
     local/      ローカル接続（cert.ts: 自己署名証明書、ws.ts: WebSocket の待ち受け、hub.ts: チャンネルの受け渡し、
@@ -553,6 +593,7 @@ src/
   web/        ブラウザ版の入り口（ログイン・PC の選択・PC とのやり取り・window.nagaya の中身）。
               画面の本体は renderer/src（App など）を使う。vite.web.config.mts でビルドし、dist-web/ に出す
     voice.ts    音声入力の欄（マイクの取り込み・認識の部品の Worker の操作・端末への貼り付け）
+    speech.ts   選択範囲の読み上げ（PC に解説と音声を頼む・音声を鳴らす・右下の欄・設定の窓）
     public/moonshine/  音声認識の部品（Moonshine Voice の WebAssembly。版ごとのディレクトリ）
   shared/
     remote/     リモートの共通部分（protocol.ts: メッセージの形、appsync.ts: AppSync Events の接続、
@@ -565,6 +606,7 @@ src/
     version.ts  版の比較と GitHub のリリースの読み取り（純粋な関数）
     voice.ts    音声入力のモデルの種類・言葉の一覧・RTF・CER・原稿（純粋な関数）
     voiceStore.ts  音声入力の言葉の一覧の置き場（S3）
+    speech.ts   選択範囲の読み上げの設定・選択の確かめ（秘密らしい文字列）・解説文の整え方・音声の分け方（純粋な関数）
     types.ts / api.ts
 rules/        同梱の判定ルール
 infra/        リモートの AWS 側（CloudFormation のテンプレートと、配置・ユーザー作成のスクリプト）
@@ -665,7 +707,9 @@ npm run dist:win
 ```
 
 `dist/` に NSIS のインストーラー（`nagaya-tray-<版>-setup.exe`）と zip（`nagaya-tray-<版>-win-x64.zip`）ができる。
-zip と NSIS には、`nagaya-cli.exe`・`nagaya-oya.exe` を `nagaya-tray.exe` と同じフォルダーに入れる。この 2 つは Linux でしか作れないので、Windows で `dist:win` を打つときは、先に Linux で `npm run build:cli`・`npm run build:oya` を打ち、`dist-cli/nagaya-cli.exe`・`dist-oya/nagaya-oya.exe` を置いておく（`dist:win:zip` は、この 2 つも作る）。
+zip と NSIS には、`nagaya-cli.exe`・`nagaya-oya.exe`・`ffmpeg.exe`（読み上げの音声を MP3 にする。ライセンスの文 `FFMPEG-LICENSE.txt` も）を `nagaya-tray.exe` と同じフォルダーに入れる。
+これらは Linux でしか作れないので、Windows で `dist:win` を打つときは、先に Linux で `npm run build:cli`・`npm run build:oya`・`npm run build:ffmpeg -- --target win-x64` を打ち、
+`dist-cli/nagaya-cli.exe`・`dist-oya/nagaya-oya.exe`・`build/native/win-x64/` を置いておく（`dist:win:zip` は、これらも作る）。
 
 Linux から Windows 向けの zip だけを作るには:
 
@@ -678,6 +722,14 @@ npm run dist:win:zip
 `nagaya-service` と `nagaya-cli` は Linux（x64 か arm64）で作る。node-pty には Linux 向けのビルド済みのものがないので、
 古い Linux でも動くよう、Zig（pip の ziglang。`~/.cache/nagaya-build/` に入れる）で glibc 2.28 向けにビルドしたものを使う
 （`scripts/build-pty-linux.mjs`。python3 と make が要る）。
+読み上げの音声を MP3 にする ffmpeg も、同じ Zig で、WAV → MP3 の機能だけに絞って作る（`scripts/build-ffmpeg.mjs`。FFmpeg 7.1.1 と LAME 3.100 の公式のソースを、
+決めた SHA-256 で確かめてから使う。curl と xz を展開できる tar も要る。初回は configure に時間がかかる）。`build:service` は、作っていなければ作ってから埋め込む:
+
+```bash
+npm run build:ffmpeg -- --target win-x64       # build/native/win-x64/ffmpeg.exe（nagaya-tray の zip に入れる）
+npm run build:ffmpeg -- --target linux-x64     # build/native/linux-x64/ffmpeg（nagaya-service に埋め込む。linux-arm64 も同じ）
+```
+
 既定は x64 用。arm64 用は、末尾に `-- --arch arm64` を付ける（Zig と Node の arm64 用を使うので、x64 の Linux でも作れる。
 arm64 のときは Windows 用は作らない）:
 
@@ -696,7 +748,7 @@ npm run build:service-packages -- --arch arm64   # dist-service/nagaya-service-<
 
 どれも、Node の公式の実行ファイル（24 系の最新の LTS。nagaya-cli の Windows 用は node.exe）をダウンロードし、
 Node の単一実行ファイル（SEA）の仕組みで、束ねたプログラムを埋め込んで作る（`scripts/build-sea.mjs`）。
-nagaya-service には、node-pty の部品と判定ルールも埋め込む。`build:service`・`build:cli` は、それぞれ出力のフォルダーを空にしてから作る
+nagaya-service には、node-pty の部品・判定ルール・ffmpeg も埋め込む。`build:service`・`build:cli` は、それぞれ出力のフォルダーを空にしてから作る
 （x64 用と arm64 用を続けて作ると、先に作った方が消える。両方を作るなら、下の `build:release` を使う）。
 
 ### リリースに添付するものをまとめて作る

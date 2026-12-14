@@ -25,6 +25,7 @@ import { RemoteService, type SecretBox } from './remote/service'
 import { RulesLoader } from './rules'
 import { ScreenStore } from './screens'
 import { SessionStore } from './store'
+import { resolveFfmpeg, SpeechService } from './speech'
 
 export interface CoreOptions {
   /** 設定・セッション・前回の表示を置くフォルダー */
@@ -58,6 +59,11 @@ export interface CoreOptions {
    * 省くか null なら動かさない。操作の窓口を開かないとき（control: false）も動かさない
    */
   oyaExe?: string | null
+  /**
+   * 選択範囲の読み上げで、音声を MP3 にする同梱の ffmpeg。無いか見つからなければ PATH の ffmpeg、
+   * それも無ければ WAV のまま送る
+   */
+  ffmpegExe?: string | null
 }
 
 /** 期限（expiresAt）を過ぎたセッションを確かめる間隔 */
@@ -196,6 +202,9 @@ export function createCore(o: CoreOptions) {
 
   // ---- リモート ----
 
+  const speechLog = logger('speech')
+  const speech = new SpeechService({ settings: () => store.speech, ffmpeg: () => resolveFfmpeg(o.ffmpegExe), log: (m) => speechLog.info(m) })
+
   const api = new HostApi({
     store,
     rules,
@@ -209,6 +218,7 @@ export function createCore(o: CoreOptions) {
     },
     updateStatus: () => o.updateStatus(),
     updateAndRestart: () => o.updateAndRestart(),
+    speech,
     oyaDeskStatus: () => ({
       available: oyaReady(),
       exists: store.layout().sessions.some((s) => matchLabels(s, DESK_SESSION.labels)),
