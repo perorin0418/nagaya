@@ -69,11 +69,6 @@ export interface SessionConfig {
   expiresAt?: number
 }
 
-/** 大家の受付セッション（docs/oya.md）か。ダッシュボードとボードには出さない */
-export function isOyaDesk(s: Pick<SessionConfig, 'labels'>): boolean {
-  return s.labels?.owner === 'oya' && s.labels?.role === 'desk'
-}
-
 /** セッションの、操作の窓口から付けるもの（印・自動で消す条件） */
 export type SessionExtras = Pick<SessionConfig, 'labels' | 'removeOnExit' | 'expiresAt'>
 

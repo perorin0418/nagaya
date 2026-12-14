@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { SidebarSection } from '@shared/layout'
-import { isOyaDesk, tabLabel, type AgentState, type PcView, type SessionConfig, type TabConfig } from '@shared/types'
+import { tabLabel, type AgentState, type PcView, type SessionConfig, type TabConfig } from '@shared/types'
 import type { ConnEvent } from './terminals'
 
 /**
@@ -73,8 +73,7 @@ export function Board({ visible, pcs, states, unread, conns, since, onOpen, onCl
   const showPc = pcs.filter((p) => p.pc.online).length > 1
   const cards: Card[] = pcs.flatMap(({ pc, sections }) =>
     sections.flatMap((sec) =>
-      // 大家の受付セッションは出さない
-      sec.sessions.filter((session) => !isOyaDesk(session)).flatMap((session) =>
+      sec.sessions.flatMap((session) =>
         session.tabs.flatMap((tab) => {
           const column = columnOf(states[tab.id] ?? 'unknown', conns[tab.id], !!unread[tab.id])
           return column ? [{ session, tab, column, pcName: pc.name, conn: conns[tab.id] }] : []
