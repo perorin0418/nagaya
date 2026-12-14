@@ -698,17 +698,6 @@ body.box-window {
   color: var(--red-fg);
   font-size: 12px;
 }
-.voice-options {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  font-size: 12px;
-}
-.voice-options label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
 .voice-dev {
   border-top: 1px solid var(--border);
   padding-top: 6px;
@@ -757,6 +746,112 @@ body.box-window {
 }
 .voice-dev-row button[hidden] {
   display: none;
+}
+
+.voice-panel button.voice-settings-btn {
+  flex: 0 0 auto;
+}
+
+/* 音声入力の設定の窓（voice.ts の openSettings） */
+.dialog.voice-settings {
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  box-sizing: border-box;
+  font-size: 13px;
+}
+.voice-settings .voice-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.voice-settings h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.dialog.voice-settings label.voice-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dialog.voice-settings .hint {
+  margin-left: 0;
+  color: var(--text2);
+}
+.voice-settings .voice-key-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.voice-settings .voice-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.voice-settings .voice-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.voice-settings .voice-key.none {
+  font-family: inherit;
+  color: var(--text2);
+}
+.voice-settings button {
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  border-radius: 6px;
+  padding: 4px 10px;
+  cursor: pointer;
+  font: inherit;
+}
+.voice-settings button.primary {
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #fff;
+}
+.voice-settings button.voice-toggle.listening {
+  background: var(--red-fg);
+  border-color: var(--red-fg);
+}
+.voice-settings button.voice-key-remove {
+  border: 0;
+  padding: 0 2px;
+  color: var(--text2);
+  line-height: 1;
+}
+.voice-settings .voice-key-note:empty {
+  display: none;
+}
+.voice-settings .voice-key-note {
+  color: var(--red-fg);
+}
+.dialog.voice-settings label.voice-delay-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.dialog.voice-settings .voice-delay {
+  width: 6em;
+}
+.voice-settings .voice-dev {
+  border-top: 1px solid var(--border);
+}
+.voice-settings .voice-dev summary,
+.voice-settings .voice-dev-note,
+.voice-settings .voice-dev-line,
+.voice-settings .voice-script,
+.voice-settings .voice-terms {
+  font-size: 13px;
 }
 
 /* ---- 選択範囲の読み上げ（src/web/speech.ts） ---- */

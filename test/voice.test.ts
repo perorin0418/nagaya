@@ -4,6 +4,19 @@ import {
   characterErrorRate,
   cleanKeyterms,
   decodeKeyterms,
+  decodeVoiceSettings,
+  DEFAULT_VOICE_SETTINGS,
+  encodeVoiceSettings,
+  isSendableKey,
+  keyStrokeBytes,
+  keyStrokeLabel,
+  keyStrokeOf,
+  matchesKeyDown,
+  MAX_SEND_DELAY_MS,
+  MAX_SEND_KEYS,
+  normalizeVoiceSettings,
+  pttKeyProblem,
+  type KeyStroke,
   DEFAULT_VOICE_KEYTERMS,
   encodeKeyterms,
   MAX_VOICE_KEYTERMS,
@@ -141,5 +154,118 @@ describe('s3KeytermStore', () => {
   it('権限が無い（403）などは、無いことにせずエラーにする', async () => {
     const { store } = fakeS3(403)
     await expect(store.load()).rejects.toThrow(/AccessDenied/)
+  })
+})
+
+/** テスト用のキー（code と key を渡し、修飾キーを足す） */
+function key(code: string, k: string, mods: Partial<Pick<KeyStroke, 'ctrl' | 'alt' | 'shift' | 'meta'>> = {}): KeyStroke {
+  return { code, key: k, ctrl: false, alt: false, shift: false, meta: false, ...mods }
+}
+
+describe('キー入力（プッシュ・トゥ・トーク・送るキー）', () => {
+  it('名前は修飾キー + キー。英字は code から読み、修飾キーだけなら左右を付ける', () => {
+    expect(keyStrokeLabel(key('KeyS', 's', { ctrl: true }))).toBe('Ctrl+S')
+    // Ctrl を押しながらだと key が制御文字になる環境でも S と出す
+    expect(keyStrokeLabel(key('KeyS', '\x13', { ctrl: true }))).toBe('Ctrl+S')
+    expect(keyStrokeLabel(key('Enter', 'Enter'))).toBe('Enter')
+    expect(keyStrokeLabel(key('Space', ' ', { ctrl: true }))).toBe('Ctrl+Space')
+    expect(keyStrokeLabel(key('AltRight', 'Alt'))).toBe('右Alt')
+  })
+
+  it('修飾キーを単独で押したときは、自分自身の印を外す（押したとき・離したときで揃える）', () => {
+    const down = keyStrokeOf({ code: 'AltRight', key: 'Alt', ctrlKey: false, altKey: true, shiftKey: false, metaKey: false })
+    expect(down).toEqual(key('AltRight', 'Alt'))
+    expect(matchesKeyDown(key('AltRight', 'Alt'), down)).toBe(true)
+  })
+
+  it('押したキーは、code と修飾キーがすべて合うときだけ当たる', () => {
+    const ptt = key('Space', ' ', { ctrl: true })
+    expect(matchesKeyDown(ptt, key('Space', ' ', { ctrl: true }))).toBe(true)
+    expect(matchesKeyDown(ptt, key('Space', ' '))).toBe(false)
+    expect(matchesKeyDown(ptt, key('Space', ' ', { ctrl: true, shift: true }))).toBe(false)
+    expect(matchesKeyDown(ptt, key('Enter', 'Enter', { ctrl: true }))).toBe(false)
+  })
+
+  it('端末に送る文字は、端末でそのキーを押したときと同じ', () => {
+    expect(keyStrokeBytes(key('Enter', 'Enter'))).toBe('\r')
+    expect(keyStrokeBytes(key('KeyS', 's', { ctrl: true }))).toBe('\x13')
+    expect(keyStrokeBytes(key('KeyS', '\x13', { ctrl: true }))).toBe('\x13')
+    expect(keyStrokeBytes(key('KeyM', 'm', { ctrl: true }))).toBe('\r')
+    expect(keyStrokeBytes(key('Enter', 'Enter', { alt: true }))).toBe('\x1b\r')
+    expect(keyStrokeBytes(key('Tab', 'Tab'))).toBe('\t')
+    expect(keyStrokeBytes(key('Tab', 'Tab', { shift: true }))).toBe('\x1b[Z')
+    expect(keyStrokeBytes(key('Escape', 'Escape'))).toBe('\x1b')
+    expect(keyStrokeBytes(key('KeyA', 'a'))).toBe('a')
+    expect(keyStrokeBytes(key('KeyA', 'a', { alt: true }))).toBe('\x1ba')
+    expect(keyStrokeBytes(key('ArrowUp', 'ArrowUp'))).toBe('\x1b[A')
+    expect(keyStrokeBytes(key('ArrowUp', 'ArrowUp'), true)).toBe('\x1bOA')
+    expect(keyStrokeBytes(key('ArrowUp', 'ArrowUp', { ctrl: true }))).toBe('\x1b[1;5A')
+    expect(keyStrokeBytes(key('F5', 'F5'))).toBe('\x1b[15~')
+    expect(keyStrokeBytes(key('BracketLeft', '[', { ctrl: true }))).toBe('\x1b')
+  })
+
+  it('送れないキー（Meta・修飾キーだけ・Ctrl と特殊キーの組み合わせ）は null', () => {
+    expect(keyStrokeBytes(key('KeyS', 's', { meta: true }))).toBeNull()
+    expect(keyStrokeBytes(key('ControlLeft', 'Control'))).toBeNull()
+    expect(keyStrokeBytes(key('Enter', 'Enter', { ctrl: true }))).toBeNull()
+    expect(keyStrokeBytes(key('Digit1', '1', { ctrl: true }))).toBeNull()
+    expect(isSendableKey(key('Enter', 'Enter'))).toBe(true)
+    expect(isSendableKey(key('AltRight', 'Alt'))).toBe(false)
+  })
+
+  it('プッシュ・トゥ・トークには、修飾キーなしで文字・Enter などを打つキーを選ばせない', () => {
+    expect(pttKeyProblem(key('KeyA', 'a'))).not.toBeNull()
+    expect(pttKeyProblem(key('Space', ' '))).not.toBeNull()
+    expect(pttKeyProblem(key('Enter', 'Enter'))).not.toBeNull()
+    expect(pttKeyProblem(key('ArrowUp', 'ArrowUp'))).not.toBeNull()
+    expect(pttKeyProblem(key('Space', ' ', { ctrl: true }))).toBeNull()
+    expect(pttKeyProblem(key('F8', 'F8'))).toBeNull()
+    expect(pttKeyProblem(key('AltRight', 'Alt'))).toBeNull()
+    expect(pttKeyProblem(key('ScrollLock', 'ScrollLock'))).toBeNull()
+  })
+})
+
+describe('音声入力の設定', () => {
+  it('既定は、貼り付ける・プッシュ・トゥ・トークなし・送るキーは Enter（自動では押さない）', () => {
+    expect(DEFAULT_VOICE_SETTINGS.paste).toBe(true)
+    expect(DEFAULT_VOICE_SETTINGS.pttKey).toBeNull()
+    expect(DEFAULT_VOICE_SETTINGS.autoSend).toBe(false)
+    expect(DEFAULT_VOICE_SETTINGS.sendKeys.map(keyStrokeLabel)).toEqual(['Enter'])
+  })
+
+  it('覚えたものを読み戻せる（送るキーは複数・順を保つ）', () => {
+    const s = {
+      paste: false,
+      pttKey: key('F8', 'F8'),
+      autoSend: true,
+      sendKeys: [key('KeyS', 's', { ctrl: true }), key('Enter', 'Enter')],
+      sendDelayMs: 300,
+    }
+    expect(decodeVoiceSettings(encodeVoiceSettings(s), null)).toEqual(s)
+  })
+
+  it('設定が無ければ、前の版の「貼り付ける」のチェックを引き継ぐ', () => {
+    expect(decodeVoiceSettings(null, '0').paste).toBe(false)
+    expect(decodeVoiceSettings(null, '1').paste).toBe(true)
+    expect(decodeVoiceSettings(null, null)).toEqual(DEFAULT_VOICE_SETTINGS)
+    expect(decodeVoiceSettings('{壊れた', '0').paste).toBe(false)
+  })
+
+  it('おかしい項目は既定にし、送れないキーは除き、数と待ち時間は上限で切る', () => {
+    const s = normalizeVoiceSettings({
+      paste: 'yes',
+      pttKey: { code: '' },
+      autoSend: 1,
+      sendKeys: [key('KeyS', 's', { meta: true }), { code: 'Enter' }, ...Array.from({ length: 20 }, () => key('Enter', 'Enter'))],
+      sendDelayMs: 99999,
+    })
+    expect(s.paste).toBe(true)
+    expect(s.pttKey).toBeNull()
+    expect(s.autoSend).toBe(false)
+    expect(s.sendKeys).toHaveLength(MAX_SEND_KEYS)
+    expect(s.sendKeys.every((k) => k.code === 'Enter')).toBe(true)
+    expect(s.sendDelayMs).toBe(MAX_SEND_DELAY_MS)
+    expect(normalizeVoiceSettings({ sendDelayMs: -5 }).sendDelayMs).toBe(0)
+    expect(normalizeVoiceSettings({ sendDelayMs: 'abc' }).sendDelayMs).toBe(DEFAULT_VOICE_SETTINGS.sendDelayMs)
   })
 })
