@@ -49,3 +49,45 @@ test('AskUserQuestion の間は回答待ち、答えたら作業中に戻る', a
   expect(during).toBe('[nagaya:blocked]')
   expect(seen.at(-1)).toBe('[nagaya:working]')
 })
+
+/** $.agent.list() の答えを差し替える（ここに置いた hook がエンジンの代わり） */
+function stubAgents(on: On, list: () => { id: string; status: string }[]): void {
+  on('agent.list', () => ({ value: list() as never }))
+}
+
+test('サブエージェントが動いている間は、メインのターンが終わっても作業中', async ($, on) => {
+  const seen = recordStatus(on)
+  stubAgents(on, () => [{ id: 'a1', status: 'running' }])
+  on('turn.start', () => ({ turnId: 't1' }))
+  on('turn.complete', () => ({ text: '' }))
+
+  await $.turn.start({ text: 'hi', turnId: 't1' })
+  await $.turn.complete({ turnId: 't1', reason: 'answer', answer: '', durationMs: 1, isAborted: false })
+  expect(seen.at(-1)).toBe('[nagaya:working]')
+
+  // 最後のサブエージェントが終わったら入力待ち（終わる本人は list でまだ running）
+  await $.turn.complete({ turnId: 't2', reason: 'answer', answer: '', durationMs: 1, isAborted: false, agentId: 'a1' })
+  expect(seen.at(-1)).toBe('[nagaya:idle]')
+})
+
+test('メインのターン中にサブエージェントが終わっても、作業中のまま', async ($, on) => {
+  const seen = recordStatus(on)
+  stubAgents(on, () => [{ id: 'a1', status: 'running' }])
+  on('turn.start', () => ({ turnId: 't1' }))
+  on('turn.complete', () => ({ text: '' }))
+
+  await $.turn.start({ text: 'hi', turnId: 't1' })
+  await $.turn.complete({ turnId: 't2', reason: 'answer', answer: '', durationMs: 1, isAborted: false, agentId: 'a1' })
+  expect(seen.at(-1)).toBe('[nagaya:working]')
+})
+
+test('メッセージ待ちのチームメイト（idle）は、動いているとみなさない', async ($, on) => {
+  const seen = recordStatus(on)
+  stubAgents(on, () => [{ id: 'tm', status: 'idle' }])
+  on('turn.start', () => ({ turnId: 't1' }))
+  on('turn.complete', () => ({ text: '' }))
+
+  await $.turn.start({ text: 'hi', turnId: 't1' })
+  await $.turn.complete({ turnId: 't1', reason: 'answer', answer: '', durationMs: 1, isAborted: false })
+  expect(seen.at(-1)).toBe('[nagaya:idle]')
+})

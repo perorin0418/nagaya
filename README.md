@@ -427,13 +427,13 @@ Claude Code に mod（プラグイン）`nagaya-state` を入れると、Claude 
 
 | 印 | 書くとき |
 |---|---|
-| `[nagaya:working]` | ターンが始まったとき。AskUserQuestion に答えた後 |
-| `[nagaya:idle]` | 起動したとき。ターンが終わったとき（中断・エラーを含む） |
+| `[nagaya:working]` | ターンが始まったとき。AskUserQuestion に答えた後。ターンが終わっても、動いているサブエージェントがあるとき |
+| `[nagaya:idle]` | 起動したとき。ターンが終わり、動いているサブエージェントもないとき（中断・エラーを含む）。メインが止まっている間に、最後のサブエージェントが終わったとき |
 | `[nagaya:blocked]` | AskUserQuestion の質問に答えるのを待っているとき |
 
 - **許可の確認待ちは印にならない**。確認の画面は Claude Code 自身が描き、mod にはその間を知らせるイベントがない。その間も `[nagaya:working]` のままなので、
   許可の確認待ちは、これまでどおり画面の選択肢の行で判定する（ルールの順で選択肢が先なので、`blocked` になる）
-- サブエージェントのターンでは印を変えない
+- サブエージェントのターンが始まっても印を変えない。バックグラウンドのサブエージェントに任せてメインが止まっている間は `[nagaya:working]` のまま（メッセージ待ちのチームメイトは、動いているとみなさない）
 - mod を入れていなくても、これまでどおり画面の見た目で判定する
 - 中身は [plugins/nagaya-state/hooks/register.ts](plugins/nagaya-state/hooks/register.ts)
 
