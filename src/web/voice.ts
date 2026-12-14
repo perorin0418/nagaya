@@ -141,7 +141,7 @@ class Microphone {
 
 type Phase = 'idle' | 'loading' | 'listening' | 'stopping'
 
-/** 音声入力の窓。1 つだけ作り、出したり隠したりする */
+/** 音声入力の欄。サイドバーの下の方に置く。1 つだけ作り、サイドバーが描き直されても同じものを付け直す（読み込んだモデルを捨てないため） */
 class VoicePanel {
   private readonly el: HTMLElement
   private readonly modelSelect: HTMLSelectElement
@@ -237,14 +237,10 @@ class VoicePanel {
       this.termsStatus.textContent = 'この画面（ローカル接続など）では一覧を保存できません。はじめの一覧を使います。'
     }
 
-    const closeBtn = h('button', { type: 'button', class: 'voice-close', title: '閉じる（マイクも止める）', 'aria-label': '閉じる' }, '×')
-    keepTerminalFocus(closeBtn)
-    closeBtn.addEventListener('click', () => this.hide())
-
     this.el = h(
       'section',
-      { class: 'voice-panel', 'aria-label': '音声入力', hidden: '' },
-      h('header', { class: 'voice-head' }, h('h2', {}, '音声入力'), closeBtn),
+      { class: 'voice-panel', 'aria-label': '音声入力' },
+      h('header', { class: 'voice-head' }, h('h2', {}, '音声入力')),
       h('div', { class: 'voice-row' }, this.modelSelect, this.toggleBtn),
       this.progress,
       this.status,
@@ -279,27 +275,29 @@ class VoicePanel {
         h('pre', { class: 'voice-script' }, SAMPLE_SCRIPT),
       ),
     )
-    document.body.append(this.el)
     this.render()
   }
 
-  get visible(): boolean {
-    return !this.el.hidden
-  }
-
-  show(): void {
-    this.el.hidden = false
+  /** サイドバーの置き場に付ける */
+  mount(host: HTMLElement): void {
+    host.append(this.el)
     // ほかのブラウザで変えたかもしれないので、出すたびに読み直す
     void this.loadTerms(false)
-    if (!window.crossOriginIsolated) {
-      this.errorEl.textContent =
-        'この画面はクロスオリジン分離（COOP/COEP のヘッダー）されていないため、音声入力を使えません。配信の設定を確かめてください。'
-    }
+    this.checkIsolation()
     this.render()
   }
 
-  hide(): void {
-    this.el.hidden = true
+  /** クロスオリジン分離されていなければ、使えないことを出す。使えるなら true */
+  private checkIsolation(): boolean {
+    if (window.crossOriginIsolated) return true
+    this.errorEl.textContent =
+      'この画面はクロスオリジン分離（COOP/COEP のヘッダー）されていないため、音声入力を使えません。配信の設定を確かめてください。'
+    return false
+  }
+
+  /** 置き場から外す（サイドバーが消えるとき。マイクも止める） */
+  unmount(): void {
+    this.el.remove()
     void this.stop()
   }
 
@@ -418,10 +416,7 @@ class VoicePanel {
   async start(): Promise<void> {
     if (this.phase !== 'idle') return
     this.errorEl.textContent = ''
-    if (!window.crossOriginIsolated) {
-      this.show()
-      return
-    }
+    if (!this.checkIsolation()) return
     // マイクを開き終えるまで、もう一度押されても始めない
     this.phase = 'loading'
     this.render()
@@ -442,8 +437,8 @@ class VoicePanel {
       this.phase = 'listening'
       this.status.textContent = ''
       this.rtfTimer = window.setInterval(() => this.showRtf(), 500)
-      // 読み込みのあいだに窓が閉じられていたら、マイクを開いたままにしない
-      if (!this.visible) {
+      // 読み込みのあいだに欄が外されていたら（サイドバーが消えたら）、マイクを開いたままにしない
+      if (!this.el.isConnected) {
         this.progress.hidden = true
         await this.stop()
         return
@@ -565,12 +560,12 @@ function keepTerminalFocus(b: HTMLButtonElement): void {
   b.addEventListener('mousedown', (e) => e.preventDefault())
 }
 
-/** 音声入力の窓を出す・閉じる関数を作る（閉じるとマイクも止める）。store が無ければ、言葉の一覧は保存できない */
-export function voiceToggler(store: KeytermStore | undefined): () => void {
+/** 音声入力の欄を、渡された置き場に付ける関数を作る。返す関数で外す（マイクも止める）。store が無ければ、言葉の一覧は保存できない */
+export function voiceMounter(store: KeytermStore | undefined): (host: HTMLElement) => () => void {
   let panel: VoicePanel | null = null
-  return () => {
-    panel ??= new VoicePanel(store)
-    if (panel.visible) panel.hide()
-    else panel.show()
+  return (host) => {
+    const p = (panel ??= new VoicePanel(store))
+    p.mount(host)
+    return () => p.unmount()
   }
 }

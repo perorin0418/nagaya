@@ -51,7 +51,8 @@ interface Props {
   onToggleBoard(): void
   /** 宅配ボックスの窓を出す（ブラウザ版で、サイトに宅配ボックスがあるときだけ） */
   onOpenBox?: () => void
-  onToggleVoice?: () => void
+  /** 音声入力の欄を、サイドバーの下の方の置き場に付ける。返す関数で外す（ブラウザ版だけ） */
+  mountVoice?: (host: HTMLElement) => () => void
 }
 
 /** ドロップ先の目印（どの行の上・下か） */
@@ -191,21 +192,6 @@ export function Sidebar(p: Props) {
               />
             </svg>
             <span>宅配ボックス</span>
-          </button>
-        ) : null}
-        {p.onToggleVoice ? (
-          <button className="nav-item" onClick={p.onToggleVoice} title="話した言葉を、最後に操作した端末へ貼り付ける（音声はこのブラウザの中で認識し、外へ送らない）">
-            <svg width="14" height="14" viewBox="0 0 16 16" aria-hidden="true">
-              <path
-                d="M8 2a2 2 0 0 1 2 2v4a2 2 0 0 1-4 0V4a2 2 0 0 1 2-2z M4 7.5a4 4 0 0 0 8 0 M8 11.5V14 M5.5 14h5"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.3"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
-            <span>音声入力</span>
           </button>
         ) : null}
         <button className="nav-item" onClick={p.onNewSession}>
@@ -414,6 +400,7 @@ export function Sidebar(p: Props) {
           </ul>
         </div>
       ) : null}
+      {p.mountVoice ? <VoiceSlot mount={p.mountVoice} /> : null}
       <div className="side-foot">
         <div>ドラッグで並べ替え</div>
       </div>
@@ -435,4 +422,11 @@ export function Sidebar(p: Props) {
       ) : null}
     </nav>
   )
+}
+
+/** 音声入力の欄の置き場。中身（src/web/voice.ts）は React の外で作った DOM なので、ここに付けるだけにする */
+function VoiceSlot({ mount }: { mount: (host: HTMLElement) => () => void }): ReactNode {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => (ref.current ? mount(ref.current) : undefined), [mount])
+  return <div className="side-voice" ref={ref} />
 }

@@ -579,60 +579,34 @@ body.box-window {
   background: var(--hover);
 }
 
-/* ---- 音声入力（voice.ts）: 右下に浮かぶ窓。端末を隠しすぎないよう小さくする ---- */
+/* ---- 音声入力（voice.ts）: サイドバーの下の方の欄。浮かぶ窓にすると、端末の入力欄やセッションの一覧と重なるため ---- */
 .voice-panel {
-  position: fixed;
-  right: 16px;
-  bottom: 16px;
-  z-index: 30;
-  width: min(360px, calc(100vw - 32px));
-  max-height: calc(100% - 32px);
-  overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 10px 12px 12px;
-  background: var(--surface);
+  padding: 8px 8px 10px;
+  border-top: 1px solid var(--border);
   color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
-  font-size: 13px;
-}
-.voice-panel[hidden] {
-  display: none;
+  font-size: 12px;
+  /* 開発用などを開いても、セッションの一覧を押しつぶしすぎないようにする */
+  max-height: 50vh;
+  overflow-y: auto;
 }
 .voice-panel.listening {
-  border-color: var(--red-fg);
-}
-.voice-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+  box-shadow: inset 3px 0 0 var(--red-fg);
 }
 .voice-head h2 {
   margin: 0;
-  font-size: 14px;
-}
-.voice-close {
-  border: none;
-  background: transparent;
-  color: var(--text2);
-  font-size: 18px;
-  line-height: 1;
-  cursor: pointer;
-  padding: 2px 6px;
-  border-radius: 6px;
-}
-.voice-close:hover {
-  background: var(--hover);
+  font-size: 13px;
+  font-weight: 600;
 }
 .voice-row {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 .voice-model {
-  flex: 1;
+  flex: 1 1 80px;
   min-width: 0;
   font: inherit;
   color: var(--text);
@@ -645,7 +619,7 @@ body.box-window {
   border: 1px solid var(--border);
   background: transparent;
   border-radius: 6px;
-  padding: 6px 14px;
+  padding: 5px 10px;
   cursor: pointer;
 }
 .voice-panel button.primary {
@@ -654,7 +628,7 @@ body.box-window {
   color: #fff;
 }
 .voice-panel button.voice-toggle {
-  min-width: 96px;
+  flex: 1 0 72px;
 }
 .voice-panel button.voice-toggle.listening {
   background: var(--red-fg);
@@ -732,13 +706,6 @@ body.box-window {
   font-size: 12px;
   background: var(--bg);
   border-radius: 6px;
-}
-/* スマホ: 下のキーの列の上に出す */
-@media (max-width: 720px), (pointer: coarse) {
-  body.has-key-bar .voice-panel {
-    bottom: 52px;
-    max-height: calc(100% - 68px);
-  }
 }
 .voice-terms {
   width: 100%;

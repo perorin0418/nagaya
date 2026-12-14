@@ -586,7 +586,7 @@ export function App() {
         }}
         onAppMenu={() => api.showAppMenu()}
         onOpenBox={api.openBox ? () => api.openBox?.() : undefined}
-        onToggleVoice={api.toggleVoice ? () => api.toggleVoice?.() : undefined}
+        mountVoice={api.mountVoice}
         onNewSession={() => newSession()}
         onSessionMenu={sessionMenu}
         onGroupMenu={groupMenu}
