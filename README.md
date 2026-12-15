@@ -397,7 +397,7 @@ Claude が `nagaya-box drop`・`pickup` を実行し、引換券を写し間違�
 - **VOICEVOX の自動起動**: 解説文を作るあいだに `/version` で動いているかを確かめ、動いていなければ PC が起動して、応答するまで最大 90 秒待つ（右下に「VOICEVOX を起動しています…」と出る）
   - 起動するのは、VOICEVOX の URL がこの PC（`127.0.0.1`・`localhost`）のときだけ。ほかの PC の VOICEVOX は、そちらで動かしておく
   - 起動のしかた（設定の「起動するコマンド」が空のとき）: Windows は VOICEVOX のアプリに入っているエンジン（`%LOCALAPPDATA%\Programs\VOICEVOX\vv-engine\run.exe`）。
-    見つからなければ（Windows 以外も）`docker`・`podman`・`nerdctl` の順に探し、公式のコンテナ（`voicevox/voicevox_engine:cpu-latest`、名前 `nagaya-voicevox`、`127.0.0.1` のポートだけに出す）を動かす
+    見つからなければ（Windows 以外も）`docker`・`podman`・`nerdctl` の順に探し、公式のコンテナ（`docker.io/voicevox/voicevox_engine:cpu-latest`、名前 `nagaya-voicevox`、`127.0.0.1` のポートだけに出す）を動かす
   - 「起動するコマンド」を書けば、それをシェルで動かす（VOICEVOX をほかの場所に入れたときなど）
   - 起動したものは nagaya を終えても動き続ける（止めるときは、VOICEVOX を終了するか `docker stop nagaya-voicevox`）
   - コンテナは、初回はイメージの取得に数分かかり、90 秒では間に合わないことがある。そのときは少し待ってから読み上げ直す（60 秒のあいだは起動し直さずに待つ）

@@ -11,8 +11,8 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { findOnPath, sessionShell } from '../oya/which'
 
-/** 自動で起動するときのコンテナのイメージと名前 */
-export const VOICEVOX_IMAGE = 'voicevox/voicevox_engine:cpu-latest'
+/** 自動で起動するときのコンテナのイメージと名前（Podman が短い名前でレジストリーの選択を求めて止まらないよう、レジストリーまで書く） */
+export const VOICEVOX_IMAGE = 'docker.io/voicevox/voicevox_engine:cpu-latest'
 export const VOICEVOX_CONTAINER = 'nagaya-voicevox'
 /** 起動してから応答するまで待つ上限（初回はコンテナのイメージの取得で、これより長くかかることがある） */
 const START_WAIT_MS = 90_000
