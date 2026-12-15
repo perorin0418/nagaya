@@ -4,6 +4,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { OyaMessage, OyaThread } from '@shared/api'
+import { claimTextTarget, releaseTextTarget, VOICE_TARGET_ATTR, type TextTarget } from './textTarget'
 
 const api = window.nagaya
 
@@ -11,6 +12,12 @@ interface Props {
   /** 受付セッションのある PC */
   pcId: string
   visible: boolean
+}
+
+/** 書いた行数に合わせて伸ばす（8 行ほどまで） */
+function fitInput(el: HTMLTextAreaElement): void {
+  el.style.height = 'auto'
+  el.style.height = `${Math.min(el.scrollHeight, 180)}px`
 }
 
 function time(at: number): string {
@@ -29,6 +36,13 @@ export function OyaChat(p: Props) {
   const picked = useRef(false)
   const [messages, setMessages] = useState<OyaMessage[]>([])
   const [draft, setDraft] = useState('')
+  /** 音声入力が入れるときに、今の文を読む（state は描き直すまで古いため） */
+  const draftRef = useRef('')
+  const sendRef = useRef<() => Promise<void>>(async () => {})
+  const updateDraft = (v: string): void => {
+    draftRef.current = v
+    setDraft(v)
+  }
   const [error, setError] = useState('')
   const [sending, setSending] = useState(false)
   const listRef = useRef<HTMLDivElement>(null)
@@ -93,12 +107,12 @@ export function OyaChat(p: Props) {
   }, [p.visible, current])
 
   async function send(): Promise<void> {
-    const text = draft.trim()
+    const text = draftRef.current.trim()
     if (!text || sending || !api.oyaChatPost) return
     setSending(true)
     try {
       const r = await api.oyaChatPost(p.pcId, current, text)
-      setDraft('')
+      updateDraft('')
       if (inputRef.current) inputRef.current.style.height = 'auto'
       picked.current = true
       setCurrent(r.thread)
@@ -119,6 +133,32 @@ export function OyaChat(p: Props) {
 
   const thread = threads.find((t) => t.id === current) ?? null
   const waiting = messages.some((m) => m.from === 'user' && (m.status === 'pending' || m.status === 'running'))
+
+  // 音声入力の送り先にする（入力欄にフォーカスが来たら）。最新の send を呼べるよう、ref に入れ直す
+  sendRef.current = send
+  const target = useRef<TextTarget>({
+    insert: (text) => {
+      const el = inputRef.current
+      const cur = draftRef.current
+      const start = el ? el.selectionStart : cur.length
+      const end = el ? el.selectionEnd : cur.length
+      // カーソルの位置に入れる（選んでいる文字があれば置き換える）
+      const next = cur.slice(0, start) + text + cur.slice(end)
+      updateDraft(next)
+      const caret = start + text.length
+      requestAnimationFrame(() => {
+        const t = inputRef.current
+        if (!t) return
+        t.setSelectionRange(caret, caret)
+        fitInput(t)
+      })
+    },
+    submit: () => void sendRef.current(),
+  }).current
+  useEffect(() => {
+    if (!p.visible) releaseTextTarget(target)
+    return () => releaseTextTarget(target)
+  }, [p.visible, target])
 
   return (
     <div className="oya-chat" hidden={!p.visible} ref={rootRef}>
@@ -185,13 +225,12 @@ export function OyaChat(p: Props) {
                 <textarea
                   ref={inputRef}
                   value={draft}
+                  {...{ [VOICE_TARGET_ATTR]: '' }}
+                  onFocus={() => claimTextTarget(target)}
                   placeholder="メッセージ（Shift+Enter で送る、Enter で改行）"
                   onChange={(e) => {
-                    setDraft(e.target.value)
-                    // 書いた行数に合わせて伸ばす（8 行ほどまで）
-                    const el = e.target
-                    el.style.height = 'auto'
-                    el.style.height = `${Math.min(el.scrollHeight, 180)}px`
+                    updateDraft(e.target.value)
+                    fitInput(e.target)
                   }}
                   onKeyDown={(e) => {
                     // Shift+Enter で送る（Enter は改行）。日本語の変換中は送らない
