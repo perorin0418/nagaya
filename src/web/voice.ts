@@ -1,6 +1,7 @@
 /**
  * 音声入力（ブラウザ版だけ）。マイクの音声を、このブラウザの中（CPU）で認識し、確定した文を
  * 最後に操作した端末へ貼り付ける。音声はどこにも送らない。
+ * 最後に操作したのが大家のチャットの入力欄なら、端末の代わりにそこへ入れる（renderer/src/textTarget.ts）。
  *
  * - 認識の部品は Moonshine Voice（public/moonshine/<版>/。出どころはそこの README.md）。
  *   認識は部品の Web Worker（SttWorkerHost）の中で動き、画面は固まらない
@@ -43,6 +44,7 @@ import {
   type VoiceSettings,
 } from '@shared/voice'
 import type { KeytermStore } from '@shared/voiceStore'
+import { activeTextTarget, VOICE_TARGET_ATTR } from '../renderer/src/textTarget'
 import { terminals } from '../renderer/src/terminals'
 import { h } from './dom'
 
@@ -213,10 +215,10 @@ function recordKey(allowModifier: boolean): Promise<KeyStroke | null> {
   })
 }
 
-/** 文字を打つ欄か（端末の入力に使う xterm の隠れた欄は除く）。そこでは、プッシュ・トゥ・トークのキーを横取りしない */
+/** 文字を打つ欄か（端末の入力に使う xterm の隠れた欄と、音声入力の送り先の欄は除く）。そこでは、プッシュ・トゥ・トークのキーを横取りしない */
 function isTextField(t: EventTarget | null): boolean {
   if (!(t instanceof HTMLElement)) return false
-  if (t.classList.contains('xterm-helper-textarea')) return false
+  if (t.classList.contains('xterm-helper-textarea') || t.hasAttribute(VOICE_TARGET_ATTR)) return false
   return t.isContentEditable || t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement
 }
 
@@ -468,6 +470,13 @@ class VoicePanel {
     await this.stop()
     const s = this.settings
     if (!s.paste || !s.autoSend || this.pastedCount === 0 || s.sendKeys.length === 0) return
+    // 大家のチャットに入れていたなら、キーの代わりに、チャットの送るを押す
+    const target = activeTextTarget()
+    if (target) {
+      await wait(s.sendDelayMs)
+      if (this.phase === 'idle') target.submit()
+      return
+    }
     // 矢印キーは、端末のモードで形が変わる
     const appCursor = terminals.cursorKey('up') === '\x1bOA'
     for (const k of s.sendKeys) {
@@ -881,7 +890,10 @@ class VoicePanel {
     const text = raw.trim()
     if (!text) return
     if (this.settings.paste) {
-      if (terminals.pasteToFocused(this.prefixPending ? VOICE_PREFIX + text : text)) {
+      const line = this.prefixPending ? VOICE_PREFIX + text : text
+      const target = activeTextTarget()
+      if (target) target.insert(line)
+      if (target || terminals.pasteToFocused(line)) {
         this.prefixPending = false
         this.pastedCount++
         this.status.textContent = ''

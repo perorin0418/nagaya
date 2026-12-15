@@ -16,6 +16,7 @@ import { DEFAULT_FONT, fontFamilyCss } from '@shared/font'
 import type { StreamAction, TabStatus } from '@shared/remote/protocol'
 import type { AgentState, FontSetting, RulesPayload, TabConfig } from '@shared/types'
 import { showMenu } from './menu'
+import { releaseTextTarget } from './textTarget'
 import { TicketLinkProvider, type TicketHandler } from './ticketLinks'
 import { onThemeChange, termTheme } from './termTheme'
 import { ensureWebFont, onWebFontLoaded } from './webfonts'
@@ -375,6 +376,8 @@ class TerminalManager {
     })
     term.textarea?.addEventListener('focus', () => {
       this.lastFocused = id
+      // 音声入力の送り先を、チャットの入力欄から端末に戻す
+      releaseTextTarget()
       this.reclaimSize(entry)
     })
 
@@ -504,6 +507,7 @@ class TerminalManager {
     this.fitEntry(e)
     e.term.focus()
     this.lastFocused = id
+    releaseTextTarget()
   }
 
   dispose(id: string): void {
