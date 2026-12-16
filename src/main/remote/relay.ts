@@ -91,6 +91,7 @@ const READ_ONLY_RPCS = new Set([
   'getSettings',
   'updateStatus',
   'oyaDeskStatus',
+  'getOyaDesk',
   'oyaChatThreads',
   'oyaChatMessages',
   // 読み上げの進み具合と音声の受け取り（始める speakStart は主導権が要る）

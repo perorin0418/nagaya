@@ -9,6 +9,7 @@ import type { Layout, NewSessionInput, NewTabInput, PaneNode, SessionMeta, Split
 import type { SessionStore } from '../store'
 import type { RulesLoader } from '../rules'
 import type { HostTerminals } from './terminals'
+import type { DeskConfig } from '../../oya/config'
 
 export interface HostApiDeps {
   store: SessionStore
@@ -27,6 +28,11 @@ export interface HostApiDeps {
   oyaDeskStatus(): OyaDeskStatus
   /** 大家の受付セッションを作る（あれば作らない） */
   createOyaDesk(): Promise<{ created: boolean; session: string; tab: string | null }>
+  /** 大家の受付セッションの設定（oya/config.yaml の desk）。set は書いて、今ある受付セッションに当てて起動し直す */
+  oyaDesk: {
+    get(): { desk: DeskConfig; error: string | null }
+    set(d: DeskConfig): Promise<{ desk: DeskConfig; restarted: boolean }>
+  }
   /** 大家のチャット（docs/oya.md の「チャット画面」） */
   oyaChat: {
     threads(): unknown[]
@@ -163,6 +169,11 @@ export class HostApi {
       updateAndRestart: () => deps.updateAndRestart(),
       oyaDeskStatus: () => deps.oyaDeskStatus(),
       createOyaDesk: () => deps.createOyaDesk(),
+      getOyaDesk: () => deps.oyaDesk.get(),
+      setOyaDesk: (v) => {
+        const d = obj<Record<string, unknown>>(v, '受付の設定')
+        return deps.oyaDesk.set({ profile: str(d.profile, 'プロファイル'), command: str(d.command, '起動するもの'), agent: str(d.agent, '判定ルール') })
+      },
       oyaChatThreads: () => deps.oyaChat.threads(),
       oyaChatMessages: (thread) => deps.oyaChat.messages(str(thread, 'スレッド')),
       oyaChatPost: (thread, text) => deps.oyaChat.post(strOrNull(thread, 'スレッド'), str(text, 'メッセージ')),
