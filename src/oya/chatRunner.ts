@@ -72,6 +72,23 @@ export function parseClaudeOutput(stdout: string): { text: string; sessionId: st
   return null
 }
 
+/** 前の会話を引き継げなかったときに、返事の前に付ける文 */
+export const LOST_NOTE = '（前の会話が見つからなかったので、新しい会話で答えました。前の話の内容は覚えていません）'
+
+/** --resume に渡した会話が見つからなかったか */
+export function isMissingSession(out: RunOutput): boolean {
+  return /No conversation found with session ID/i.test(`${out.stdout}\n${out.stderr}`)
+}
+
+/** Claude Code がログインしていないか */
+export function isNotLoggedIn(text: string): boolean {
+  return /Not logged in|Please run \/login/i.test(text)
+}
+
+function notLoggedInText(profile: string): string {
+  return `受付の Claude Code がログインしていません。受付の端末の画面（koya のプロファイル ${profile}）で claude を起動して /login し、もう一度送ってください`
+}
+
 function systemPrompt(thread: string): string {
   return (
     `あなたは、nagaya の大家の受付のチャット画面で話しています。このスレッドの id は ${thread} です。` +
@@ -126,34 +143,56 @@ export class ChatRunner {
       return
     }
     const t = readThread(this.paths, thread)
+    let out = await this.run(thread, m.text, desk.profile, t?.sessionId)
+    let lost = false
+    if (t?.sessionId && isMissingSession(out)) {
+      // 会話の記録が無い（コンテナを作り直したなど）。id を消して、新しい会話で答え直す
+      this.log(`受付の会話が見つからないので、新しい会話にします: ${thread}`)
+      updateThread(this.paths, thread, { sessionId: undefined })
+      lost = true
+      out = await this.run(thread, m.text, desk.profile, undefined)
+    }
+    const parsed = parseClaudeOutput(out.stdout)
+    if (!parsed) {
+      const tail = (out.stderr || out.stdout).trim().split('\n').slice(-5).join('\n')
+      if (isNotLoggedIn(tail)) {
+        this.fail(thread, m, notLoggedInText(desk.profile))
+        return
+      }
+      this.fail(thread, m, `受付の Claude が答えられませんでした（終了コード ${out.code ?? '?'}）${tail ? `\n${tail}` : ''}`)
+      return
+    }
+    if (parsed.isError) {
+      // エラーの会話は記録が残らないことがある（ログインしていないときなど）ので、id は残さない
+      this.fail(thread, m, isNotLoggedIn(parsed.text) ? notLoggedInText(desk.profile) : parsed.text || '受付の Claude が答えられませんでした')
+      return
+    }
+    if (parsed.sessionId) updateThread(this.paths, thread, { sessionId: parsed.sessionId })
+    const text = parsed.text || '（返事がありませんでした）'
+    appendMessage(this.paths, thread, { from: 'oya', text: lost ? `${LOST_NOTE}\n\n${text}` : text })
+    updateMessage(this.paths, thread, m.id, { status: 'answered' })
+  }
+
+  private run(thread: string, text: string, profile: string, sessionId: string | undefined): Promise<RunOutput> {
     const args = [
       'run',
-      desk.profile,
+      profile,
       '-v',
       `${this.paths.mailbox}:/oya`,
       '--',
       'claude',
       '-p',
-      m.text,
+      text,
       '--output-format',
       'json',
       '--append-system-prompt',
       systemPrompt(thread),
       '--allowedTools',
       CHAT_TOOLS.join(','),
-      ...(t?.sessionId ? ['--resume', t.sessionId] : []),
+      ...(sessionId ? ['--resume', sessionId] : []),
     ]
     this.log(`チャットに答えます: ${thread}`)
-    const out = await this.spawn(this.koya, args, this.paths.desk)
-    const parsed = parseClaudeOutput(out.stdout)
-    if (!parsed) {
-      const tail = (out.stderr || out.stdout).trim().split('\n').slice(-5).join('\n')
-      this.fail(thread, m, `受付の Claude が答えられませんでした（終了コード ${out.code ?? '?'}）${tail ? `\n${tail}` : ''}`)
-      return
-    }
-    if (parsed.sessionId) updateThread(this.paths, thread, { sessionId: parsed.sessionId })
-    appendMessage(this.paths, thread, { from: 'oya', text: parsed.text || '（返事がありませんでした）' })
-    updateMessage(this.paths, thread, m.id, { status: parsed.isError ? 'error' : 'answered' })
+    return this.spawn(this.koya, args, this.paths.desk)
   }
 
   private fail(thread: string, m: ChatMessage, text: string): void {

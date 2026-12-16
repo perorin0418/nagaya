@@ -852,6 +852,50 @@ describe('受付のチャット', () => {
     expect(chat.readMessages(paths, b.thread.id).at(-1)?.text).toContain('Claude Code ではない')
   })
 
+  it('エラーの返事では会話の id を残さない。ログインしていなければ /login を案内する', async () => {
+    const chat = await import('../src/oya/chat')
+    const { ChatRunner } = await import('../src/oya/chatRunner')
+    const { paths } = setup()
+    const calls: string[][] = []
+    const runner = new ChatRunner(paths, async (_file, args) => {
+      calls.push(args)
+      return { code: 1, stdout: `${JSON.stringify({ type: 'result', result: 'Not logged in · Please run /login', session_id: 'sess-x', is_error: true })}\n`, stderr: '' }
+    })
+    const { thread } = chat.postUserMessage(paths, null, 'こんにちは')
+    runner.check()
+    await Promise.all([...runner.pending])
+    expect(chat.readThread(paths, thread.id)?.sessionId).toBeUndefined()
+    const ms = chat.readMessages(paths, thread.id)
+    expect(ms[0].status).toBe('error')
+    expect(ms.at(-1)?.text).toContain('/login')
+    expect(ms.at(-1)?.text).toContain('プロファイル claude')
+    chat.postUserMessage(paths, thread.id, 'もう一度')
+    runner.check()
+    await Promise.all([...runner.pending])
+    expect(calls[1]).not.toContain('--resume')
+  })
+
+  it('続けようとした会話が見つからなければ、会話の id を消して新しい会話で答え直す', async () => {
+    const chat = await import('../src/oya/chat')
+    const { ChatRunner, LOST_NOTE } = await import('../src/oya/chatRunner')
+    const { paths } = setup()
+    const calls: string[][] = []
+    const runner = new ChatRunner(paths, async (_file, args) => {
+      calls.push(args)
+      if (args.includes('--resume')) return { code: 1, stdout: '', stderr: 'No conversation found with session ID: old-1' }
+      return { code: 0, stdout: `${JSON.stringify({ type: 'result', result: 'はい', session_id: 'sess-2', is_error: false })}\n`, stderr: '' }
+    })
+    const { thread } = chat.postUserMessage(paths, null, 'こんにちは')
+    chat.updateThread(paths, thread.id, { sessionId: 'old-1' })
+    runner.check()
+    await Promise.all([...runner.pending])
+    expect(calls.map((a) => a.includes('--resume'))).toEqual([true, false])
+    expect(chat.readThread(paths, thread.id)?.sessionId).toBe('sess-2')
+    const ms = chat.readMessages(paths, thread.id)
+    expect(ms[0].status).toBe('answered')
+    expect(ms.at(-1)?.text).toBe(`${LOST_NOTE}\n\nはい`)
+  })
+
   it('途中で止まって「答えている」のまま残ったメッセージは、起動したときに答え直す', async () => {
     const chat = await import('../src/oya/chat')
     const { ChatRunner } = await import('../src/oya/chatRunner')
