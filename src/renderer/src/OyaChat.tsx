@@ -4,6 +4,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { OyaMessage, OyaThread } from '@shared/api'
+import { Markdown } from './Markdown'
 import { claimTextTarget, releaseTextTarget, VOICE_TARGET_ATTR, type TextTarget } from './textTarget'
 
 const api = window.nagaya
@@ -207,7 +208,13 @@ export function OyaChat(p: Props) {
               ) : null}
               {messages.map((m) => (
                 <div key={m.id} className={`oya-msg ${m.from}${m.req ? ' notice' : ''}${m.status === 'error' ? ' error' : ''}`}>
-                  <div className="oya-bubble">{m.text}</div>
+                  {m.from === 'oya' ? (
+                    <div className="oya-bubble md-bubble">
+                      <Markdown text={m.text} />
+                    </div>
+                  ) : (
+                    <div className="oya-bubble">{m.text}</div>
+                  )}
                   <div className="oya-meta">
                     {m.from === 'oya' ? (m.req ? `大家（依頼 ${m.req}）` : '大家') : 'あなた'} ・ {time(m.at)}
                   </div>
