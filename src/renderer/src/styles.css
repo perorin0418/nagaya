@@ -15,6 +15,7 @@
   --amber-bg: #faeeda;
   --amber-fg: #854f0b;
   --red-fg: #a32d2d;
+  --green-fg: #3b6d11;
   --term-bg: #ffffff;
   --drop: #378add;
   --mono: 'Cascadia Mono', Consolas, 'BIZ UDGothic', 'Noto Sans Mono CJK JP', ui-monospace, monospace;
@@ -36,6 +37,7 @@
     --amber-bg: #633806;
     --amber-fg: #fac775;
     --red-fg: #f09595;
+    --green-fg: #97c459;
     --term-bg: #1a1a19;
   }
 }
@@ -55,6 +57,7 @@
   --amber-bg: #633806;
   --amber-fg: #fac775;
   --red-fg: #f09595;
+  --green-fg: #97c459;
   --term-bg: #1a1a19;
   color-scheme: dark;
 }
@@ -1595,4 +1598,115 @@ button.choice.esc {
   font-size: 13px;
   text-align: center;
   padding: 24px;
+}
+
+/* ---- チャットの返事の Markdown（Markdown.tsx） ---- */
+.oya-bubble.md-bubble {
+  white-space: normal;
+}
+.md > :first-child {
+  margin-top: 0;
+}
+.md > :last-child {
+  margin-bottom: 0;
+}
+.md p,
+.md ul,
+.md ol,
+.md pre,
+.md blockquote,
+.md .md-table,
+.md h3,
+.md h4,
+.md h5,
+.md h6 {
+  margin: 0.5em 0;
+}
+.md h3,
+.md h4,
+.md h5,
+.md h6 {
+  font-size: 1em;
+  font-weight: 700;
+}
+.md h3 {
+  font-size: 1.1em;
+}
+.md ul,
+.md ol {
+  padding-left: 1.5em;
+}
+.md li > p,
+.md li > ul,
+.md li > ol {
+  margin: 0.15em 0;
+}
+.md code {
+  font-family: var(--mono);
+  font-size: 0.9em;
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  background: var(--sel);
+}
+.md pre {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  overflow-x: auto;
+  white-space: pre;
+}
+.md pre code {
+  padding: 0;
+  background: none;
+  font-size: 12.5px;
+}
+.md blockquote {
+  padding-left: 10px;
+  border-left: 3px solid var(--border);
+  color: var(--text2);
+}
+.md hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 0.75em 0;
+}
+.md a {
+  color: var(--blue-fg);
+  text-decoration: underline;
+  word-break: break-all;
+}
+.md .md-table {
+  overflow-x: auto;
+}
+.md table {
+  border-collapse: collapse;
+  font-size: 13px;
+}
+.md th,
+.md td {
+  border: 1px solid var(--border);
+  padding: 4px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+.md th {
+  background: var(--hover);
+}
+/* reply-accent mod の目印（{{key|…}} など）。端末の表示に合わせて、どれも太字にする */
+.md-accent {
+  font-weight: 700;
+}
+.md-accent.key {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.md-accent.warn {
+  color: var(--red-fg);
+}
+.md-accent.ok {
+  color: var(--green-fg);
+}
+.md-accent.note {
+  color: var(--amber-fg);
 }
