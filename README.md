@@ -297,7 +297,7 @@ AWS に自前のサーバーは置かない。PC からの通信は外向きの 
 設計と仕組みは [docs/oya.md](docs/oya.md)。
 
 - **起動**: 中継機（nagaya-tray・nagaya-service）を起動すると、大家デーモン（`nagaya-oya`）も一緒に動く。初めて起動したときに `<設定の場所>/oya/` ができ、「大家」グループに「大家の受付」セッションができる。受付セッションを消してしまったときは、PC の右クリックメニューの「大家の受付セッションを作る」で作り直す
-- **受付で起動するもの**: 既定は koya の `claude` プロファイルで Claude Code。Windows は「リモート接続の設定」の窓の「大家（oya）」、Linux は `nagaya-oya desk` で、プロファイルと起動するもの（Codex など）を変えられる
+- **受付で起動するもの**: 既定は koya の `claude` プロファイルで Claude Code。ブラウザのサイドバーの PC の行の右クリックメニューの「大家の受付の設定…」で、プロファイルと起動するもの（Codex など）と判定ルールを変えられる（Windows は「リモート接続の設定」の窓の「大家（oya）」、Linux は `nagaya-oya desk` でも変えられる）
 - **ひな形を置く**: `oya/templates/<名前>.yaml` に、どのプロファイル・作業ディレクトリ・スキルで作業セッションを作るかを書く（受付の Claude に案を出させてもよい）
 - **頼む**: ブラウザで受付セッションを開くと、チャットの画面が出る（上の「チャット」「端末」で、Claude Code の画面と切り替えられる）。話題ごとにスレッドを分けて書くと、受付の Claude が依頼ファイルを書き、大家デーモンが確かめて作業セッションを作る。作業の進み具合と結果は、同じスレッドに流れ、ブラウザにも通知が出る
 - **承認する**: ひな形と定期の作業は、受付の Claude には案を出させるだけにしてある。Windows はトレイの通知か「大家の案を確かめる…」の窓で、Linux は `nagaya-oya approve <id>` で承認する
@@ -609,6 +609,7 @@ src/
               画面の本体は renderer/src（App など）を使う。vite.web.config.mts でビルドし、dist-web/ に出す
     voice.ts    音声入力の欄と設定の窓（マイクの取り込み・認識の部品の Worker の操作・端末への貼り付け・プッシュ・トゥ・トーク）
     speech.ts   選択範囲の読み上げ（PC に解説と音声を頼む・音声を鳴らす・右下の欄・設定の窓）
+    oyaDesk.ts  大家の受付の設定の窓（PC の行の右クリックの「大家の受付の設定…」。docs/oya.md）
     public/moonshine/  音声認識の部品（Moonshine Voice の WebAssembly。版ごとのディレクトリ）
   shared/
     remote/     リモートの共通部分（protocol.ts: メッセージの形、appsync.ts: AppSync Events の接続、

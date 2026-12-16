@@ -44,7 +44,7 @@ export type TerminalMenuAction =
   | null
 
 /** PC（中継機）の右クリックメニューで選ばれた操作 */
-export type PcMenuAction = { type: 'new-session' } | { type: 'new-group' } | { type: 'update' } | { type: 'oya-desk' } | null
+export type PcMenuAction = { type: 'new-session' } | { type: 'new-group' } | { type: 'update' } | { type: 'oya-desk' } | { type: 'oya-desk-settings' } | null
 
 /** グループの右クリックメニューで選ばれた操作（削除は確認済み） */
 export type GroupMenuAction = { type: 'new-session' } | { type: 'rename' } | { type: 'delete' } | null

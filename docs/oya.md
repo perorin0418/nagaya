@@ -108,8 +108,10 @@ desk:
   agent: claude        # 状態の判定に使うルール（rules/*.json の agent）
 ```
 
-Windows は nagaya-tray の「リモート接続の設定」の窓の「大家（oya）」→「受付の設定を変える…」で、Linux は `nagaya-oya desk --profile <プロファイル> --command <起動するもの> --agent <判定ルール>` で変える。
+ブラウザでは、サイドバーの PC の行の右クリックメニューの「大家の受付の設定…」で変える（Windows・Linux とも。主導権を持つブラウザだけ）。
+Windows は nagaya-tray の「リモート接続の設定」の窓の「大家（oya）」→「受付の設定を変える…」で、Linux は `nagaya-oya desk --profile <プロファイル> --command <起動するもの> --agent <判定ルール>` でも変えられる。
 変えると、今ある受付セッションにも当てて起動し直す（Linux のコマンドは、受付セッションを作り直す）。
+ブラウザから変えられるのは受付の設定だけで、案の承認と大家の合言葉はこれまでどおりトレイの窓かホストのコマンドで行う。
 
 コンテナに見せるのは `desk/` と `mailbox/` だけにする。理由は次の 3 つである。
 
@@ -546,6 +548,7 @@ macOS の nagaya-tray には、nagaya-oya を入れていない（単一実行�
   - `nagaya-oya check`: ひな形と定期の作業のファイルを確かめる
   - `nagaya-oya proposals`・`show`・`approve`・`reject`: 案を見る・承認する・断る（Linux 向け）
 - nagaya-tray（`src/main/oyaTray.ts`）: 案を確かめて承認する・受付セッションを作り直す・受付の設定を変える・大家の合言葉を決める、をトレイのメニュー・OS の窓・設定の窓で行う
+- 受付の設定をブラウザから変える: 中継機は、ブラウザから呼べる機能 `getOyaDesk`（読むだけ）・`setOyaDesk`（主導権が要る）で `oya/config.yaml` の `desk` を読み書きし、今ある受付セッションのタブに当てて起動し直す（`src/main/core.ts`・`src/web/oyaDesk.ts`）
 - 作業セッションは、今も Claude Code（`claude '/<スキル> <引数>'`）を起動する形だけである。受付と違い、起動するものは選べない
 - ほかの PC とのやり取り（`src/oya/remote.ts`）: 受け取った依頼は、自分の `mailbox/requests/` に `x-<送り元の PC の ID の先頭>-<id>` の id で置き、自分の依頼と同じように処理する。送った依頼と受け取った依頼の控えは `oya/remote/` に置く
 - 定期の作業のセッションの期限（`--ttl`）は、`jobs/` の `timeout` にする。期限で消えたときに結果のファイルがなければ `failed` にする

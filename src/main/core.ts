@@ -17,6 +17,7 @@ import { existsSync } from 'node:fs'
 import { OyaSupervisor } from './oya'
 import { deskSessionParams, deskTab, DESK_SESSION, initOya, oyaEnabled } from '../oya/setup'
 import { oyaPaths } from '../oya/files'
+import { readOyaConfig, writeDeskConfig } from '../oya/config'
 import { chatStamp, listThreads, postUserMessage, readMessages, removeThread } from '../oya/chat'
 import { matchLabels } from './control/resolve'
 import { defaultShell, PtyManager } from './pty'
@@ -232,6 +233,19 @@ export function createCore(o: CoreOptions) {
       },
       removeThread: (thread) => removeThread(oyaPaths(o.dataDir), thread),
     },
+    oyaDesk: {
+      get: () => {
+        if (!oyaReady()) throw new Error('大家が動いていません（大家デーモン nagaya-oya が見つかりません）')
+        const r = readOyaConfig(oyaPaths(o.dataDir))
+        return { desk: r.config.desk, error: r.error }
+      },
+      set: async (d) => {
+        if (!oyaReady()) throw new Error('大家が動いていません（大家デーモン nagaya-oya が見つかりません）')
+        const desk = writeDeskConfig(oyaPaths(o.dataDir), d)
+        coreLog(`ブラウザから頼まれて、大家の受付の設定を変えました（プロファイル ${desk.profile}、起動するもの ${desk.command}、判定ルール ${desk.agent}）`)
+        return { desk, restarted: await updateOyaDesk() }
+      },
+    },
     createOyaDesk: async () => {
       if (!oyaReady()) throw new Error('大家が動いていません（大家デーモン nagaya-oya が見つかりません）')
       const r = (await controlApi.call('createSession', deskSessionParams(oyaPaths(o.dataDir)))) as { created: boolean; session: { id: string; tabs: { id: string }[] } }
@@ -239,6 +253,21 @@ export function createCore(o: CoreOptions) {
       return { created: r.created, session: r.session.id, tab: r.session.tabs[0]?.id ?? null }
     },
   })
+
+  /**
+   * 大家の設定（oya/config.yaml）を変えた後に、今ある受付セッションのタブに当てて起動し直す。
+   * 受付セッションがなければ何もしない（false を返す）
+   */
+  async function updateOyaDesk(): Promise<boolean> {
+    const s = store.layout().sessions.find((x) => matchLabels(x, DESK_SESSION.labels))
+    const tab = s?.tabs[0]
+    if (!tab) return false
+    const next = deskTab(oyaPaths(o.dataDir)).tab
+    store.updateTab({ ...tab, command: next.command, cwd: next.cwd, agent: next.agent })
+    await terminals.restart(tab.id)
+    coreLog(`大家の受付セッションの設定を変えて、起動し直しました（${next.command}）`)
+    return true
+  }
 
   /** 大家を使えるか（大家デーモンの実行ファイルがあり、oya/ を用意してある） */
   function oyaReady(): boolean {
@@ -408,20 +437,7 @@ export function createCore(o: CoreOptions) {
       ptys.killAll()
     },
 
-    /**
-     * 大家の設定（oya/config.yaml）を変えた後に、今ある受付セッションのタブに当てて起動し直す。
-     * 受付セッションがなければ何もしない（false を返す）
-     */
-    async updateOyaDesk(): Promise<boolean> {
-      const s = store.layout().sessions.find((x) => matchLabels(x, DESK_SESSION.labels))
-      const tab = s?.tabs[0]
-      if (!tab) return false
-      const next = deskTab(oyaPaths(o.dataDir)).tab
-      store.updateTab({ ...tab, command: next.command, cwd: next.cwd, agent: next.agent })
-      await terminals.restart(tab.id)
-      coreLog(`大家の受付セッションの設定を変えて、起動し直しました（${next.command}）`)
-      return true
-    },
+    updateOyaDesk,
 
     /** ブラウザに知らせる（更新に失敗したなど） */
     notice(message: string, detail: string): void {

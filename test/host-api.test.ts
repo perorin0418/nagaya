@@ -39,6 +39,19 @@ describe('HostApi（ブラウザから呼べる機能）', () => {
     expect(createOyaDesk).toHaveBeenCalledTimes(1)
   })
 
+  it('大家の受付の設定を読み、変えられる（文字列でない値は渡さない）', async () => {
+    const desk = { profile: 'claude', command: 'claude', agent: 'claude' }
+    const set = vi.fn(async (d: typeof desk) => ({ desk: d, restarted: true }))
+    const api = new HostApi({ oyaDesk: { get: () => ({ desk, error: null }), set } } as unknown as HostApiDeps)
+    await expect(api.call('getOyaDesk', [])).resolves.toEqual({ desk, error: null })
+    const next = { profile: 'codex', command: 'codex', agent: 'codex' }
+    await expect(api.call('setOyaDesk', [{ ...next, extra: 'x' }])).resolves.toEqual({ desk: next, restarted: true })
+    expect(set).toHaveBeenCalledWith(next)
+    await expect(api.call('setOyaDesk', [{ profile: 'a', command: 1, agent: 'b' }])).rejects.toThrow('起動するもの が文字列ではありません')
+    await expect(api.call('setOyaDesk', [null])).rejects.toThrow('受付の設定 の形が違います')
+    expect(set).toHaveBeenCalledTimes(1)
+  })
+
   it('知らない機能はエラーにする（Object の持ち物も呼ばせない）', async () => {
     const t = setup()
     await expect(t.api.call('nope', [])).rejects.toThrow('知らない機能です: nope')

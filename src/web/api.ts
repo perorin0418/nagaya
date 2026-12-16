@@ -30,6 +30,7 @@ import { getTheme, setTheme } from '../renderer/src/termTheme'
 import { terminals } from '../renderer/src/terminals'
 import { ensureWebFont } from '../renderer/src/webfonts'
 import type { MultiPc } from './multi'
+import { openOyaDeskSettings } from './oyaDesk'
 import type { Speaker } from './speech'
 
 const FONT_KEY = 'nagaya.font'
@@ -387,7 +388,10 @@ export function createRemoteApi(opts: RemoteApiOptions): NagayaApi {
       { label: 'この PC に新しいセッション…', value: { type: 'new-session' }, enabled: !pc.incompatible },
       { label: 'この PC に新しいグループ…', value: { type: 'new-group' }, enabled: !pc.incompatible },
       ...(desk?.available
-        ? [{ label: desk.exists ? '大家の受付セッションを作る（もうあります）' : '大家の受付セッションを作る', value: { type: 'oya-desk' as const }, enabled: !desk.exists }]
+        ? [
+            { label: desk.exists ? '大家の受付セッションを作る（もうあります）' : '大家の受付セッションを作る', value: { type: 'oya-desk' as const }, enabled: !desk.exists },
+            { label: '大家の受付の設定…', value: { type: 'oya-desk-settings' as const } },
+          ]
         : []),
       { separator: true },
       { label: updateLabel, value: { type: 'update' }, enabled: !!update && !update.blocker },
@@ -401,6 +405,10 @@ export function createRemoteApi(opts: RemoteApiOptions): NagayaApi {
       } catch (e) {
         await alertDialog('大家の受付セッションを作れませんでした', (e as Error).message)
       }
+      return null
+    }
+    if (picked?.type === 'oya-desk-settings') {
+      await openOyaDeskSettings(multi, pcId)
       return null
     }
     if (picked?.type !== 'update') return picked
