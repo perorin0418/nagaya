@@ -12,6 +12,9 @@ export const NAME_RE = /^[a-z0-9][a-z0-9-]{0,39}$/
 const WORD_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
 /** 引数の名前 */
 const ARG_NAME_RE = /^[a-z][a-z0-9_]{0,31}$/
+/** host_pre のコマンドの、要素の数と 1 つの長さの上限 */
+const HOST_PRE_MAX_ARGS = 32
+const HOST_PRE_MAX_LEN = 1000
 
 export interface Template {
   name: string
@@ -29,6 +32,13 @@ export interface Template {
   maxRunning: number
   /** 作業を、依頼ごとのセッションではなく、ひな形ごとの 1 つのセッションのタブとして作る */
   asTab: boolean
+  /**
+   * 作業セッションを作る前に、ホストで動かすコマンド（[プログラム, 引数…]）。
+   * シェルを通さずに、oya/host-scripts/ を作業ディレクトリにして起動する
+   */
+  hostPre?: string[]
+  /** hostPre の時間切れ（秒） */
+  hostPreTimeoutSec: number
 }
 
 export interface Job {
@@ -40,7 +50,7 @@ export interface Job {
   timeoutSec: number
 }
 
-const TEMPLATE_KEYS = new Set(['group', 'koya_profile', 'cwd', 'skill', 'skill_args', 'args', 'message', 'schedulable', 'ttl', 'max_running', 'as_tab'])
+const TEMPLATE_KEYS = new Set(['group', 'koya_profile', 'cwd', 'skill', 'skill_args', 'args', 'message', 'schedulable', 'ttl', 'max_running', 'as_tab', 'host_pre', 'host_pre_timeout'])
 const JOB_KEYS = new Set(['every', 'template', 'args', 'timeout'])
 
 function obj(v: unknown, what: string): Record<string, unknown> {
@@ -115,7 +125,10 @@ export function parseTemplate(name: string, raw: unknown): Template {
     ttlSec: duration(str(o, 'ttl', what, '1d'), what),
     maxRunning: Number(str(o, 'max_running', what, '1')),
     asTab: bool(o, 'as_tab', what),
+    hostPreTimeoutSec: duration(str(o, 'host_pre_timeout', what, '5m'), what),
   }
+  if (o.host_pre !== undefined && o.host_pre !== null) t.hostPre = hostPreCommand(o.host_pre, what)
+  if (t.hostPreTimeoutSec < 1 || t.hostPreTimeoutSec > 30 * 60) throw new OyaError(`${what}: host_pre_timeout は 30m までにしてください`)
   if (!WORD_RE.test(t.koyaProfile)) throw new OyaError(`${what}: koya_profile は英数字・_・.・- にしてください`)
   if (!WORD_RE.test(t.skill)) throw new OyaError(`${what}: skill は英数字・_・.・- にしてください`)
   if (!Number.isInteger(t.maxRunning) || t.maxRunning < 1 || t.maxRunning > 20) throw new OyaError(`${what}: max_running は 1〜20 の整数にしてください`)
@@ -126,6 +139,22 @@ export function parseTemplate(name: string, raw: unknown): Template {
   }
   if (/['"`$\\;&|<>\r\n]/.test(t.skillArgs.replace(/\{[^{}]*\}/g, ''))) throw new OyaError(`${what}: skill_args に使えない記号があります`)
   return t
+}
+
+/**
+ * host_pre のコマンドを確かめる。シェルを通さないので、プログラムと引数を分けた配列で書かせる
+ * （例: [powershell.exe, -NoProfile, -File, outlook-fetch.ps1]）。1 つの文字列は、空白で分けると引用符の扱いが決まらないので断る
+ */
+function hostPreCommand(v: unknown, what: string): string[] {
+  if (!Array.isArray(v)) throw new OyaError(`${what}: host_pre は、プログラムと引数を分けた配列で書いてください（例: [powershell.exe, -NoProfile, -File, outlook-fetch.ps1]）`)
+  if (v.length === 0 || v.length > HOST_PRE_MAX_ARGS) throw new OyaError(`${what}: host_pre の要素は 1〜${HOST_PRE_MAX_ARGS} 個にしてください`)
+  return v.map((x, i) => {
+    if (typeof x !== 'string' && typeof x !== 'number') throw new OyaError(`${what}: host_pre の ${i + 1} 番目が文字列ではありません`)
+    const s = String(x)
+    if (s.length === 0 || s.length > HOST_PRE_MAX_LEN) throw new OyaError(`${what}: host_pre の ${i + 1} 番目は 1〜${HOST_PRE_MAX_LEN} 文字にしてください`)
+    if (/[\0\r\n]/.test(s)) throw new OyaError(`${what}: host_pre の ${i + 1} 番目に改行があります`)
+    return s
+  })
 }
 
 export function parseJob(name: string, raw: unknown): Job {
@@ -185,10 +214,19 @@ export interface Launch {
  *   koya run <プロファイル> --rm -v <結果の置き場>:/oya-report -e OYA_REPORT_DIR=/oya-report -e OYA_REQUEST_ID=<id>
  *            -e "NAGAYA_SESSION_ID=$NAGAYA_SESSION_ID" -e "NAGAYA_TAB_ID=$NAGAYA_TAB_ID" -- claude '/<スキル> <引数>'
  * 結果の置き場（mailbox/reports/<id>）をコンテナにマウントし、スキルはそこに結果を書く。
+ * ひな形に host_pre があれば、そのスクリプトが書いた入力の置き場（oya/inputs/<id>）も /oya-input にマウントする。
  * koya の -v・-e はコンテナを作るときだけ効き、コンテナは「ディレクトリ × プロファイル」ごとに使い回されるので、
  * --rm で依頼ごとに新しいコンテナを作る（終わったら消える）
  */
-export function buildLaunch(t: Template, args: Record<string, string>, reportDir: string, requestId: string, platform: NodeJS.Platform = process.platform): Launch {
+export function buildLaunch(
+  t: Template,
+  args: Record<string, string>,
+  reportDir: string,
+  requestId: string,
+  platform: NodeJS.Platform = process.platform,
+  /** ホストのスクリプト（host_pre）が書いた入力の置き場。あれば /oya-input にマウントする */
+  inputDir?: string,
+): Launch {
   checkArgs(t, args)
   const skillLine = `/${t.skill}${t.skillArgs ? ` ${fill(t.skillArgs, args)}` : ''}`
   const command = [
@@ -198,6 +236,7 @@ export function buildLaunch(t: Template, args: Record<string, string>, reportDir
     `-v ${quote(`${reportDir}:/oya-report`)}`,
     '-e OYA_REPORT_DIR=/oya-report',
     `-e ${quote(`OYA_REQUEST_ID=${requestId}`)}`,
+    ...(inputDir ? [`-v ${quote(`${inputDir}:/oya-input`)}`, '-e OYA_INPUT_DIR=/oya-input'] : []),
     // nagaya が端末に渡す、自分のセッションとタブ（シェルが展開する。Windows の nagaya-tray は PowerShell）
     ...['NAGAYA_SESSION_ID', 'NAGAYA_TAB_ID'].map((k) => `-e "${k}=${platform === 'win32' ? `$env:${k}` : `$${k}`}"`),
     '-- claude',
