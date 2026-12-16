@@ -108,7 +108,7 @@ async function passphrase(store: OyaStore): Promise<void> {
 function check(store: OyaStore): number {
   const t = store.templates()
   const j = store.jobs()
-  for (const name of t.items.keys()) console.log(`ひな形 ${name}: よい`)
+  for (const [name, tm] of t.items) console.log(`ひな形 ${name}: よい${tm.hostPre ? `（host_pre: ${JSON.stringify(tm.hostPre)}。作業ディレクトリは ${store.paths.hostScripts}）` : ''}`)
   for (const name of j.items.keys()) {
     const job = j.items.get(name)!
     const ok = t.items.get(job.template)

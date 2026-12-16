@@ -9,6 +9,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, watch, type FSWatcher } from 'node:fs'
 import { join } from 'node:path'
 import { linkRequest } from './chat'
+import { argEnvName, hostPreLogPath, realHostPreRunner, type HostPreRunner } from './hostPre'
 import { hasFiles, listNames, writeJson, ensureDirs } from './files'
 import { parseRequest, validId, type OyaRequest, type ProposeJobRequest, type ProposeTemplateRequest, type RunRequest } from './request'
 import type { ChatRunner } from './chatRunner'
@@ -60,6 +61,16 @@ export const DEFAULT_LIMITS: OyaLimits = { minJobIntervalMin: 15, maxJobs: 20, m
 
 const OWNER = { owner: 'oya' }
 
+/**
+ * 定期の作業の id（job-<名前>-<年月日時分>）の先頭。受付からの依頼には使わせない。
+ * 依頼の id が定期の作業の id と同じになると、同じ reports/<id>・inputs/<id> を使い、前の作業の入力や結果を取り違えるため。
+ * Windows ではファイル名の大文字と小文字を区別しないので、大文字と小文字を区別せずに見る
+ */
+const JOB_ID_RE = /^job-/i
+
+/** 作業の id が、ほかの作業ですでに使われている（返事を上書きしないように、ほかの断り方と分ける） */
+class IdInUseError extends OyaError {}
+
 /** 承認を待つ案が届いたときの知らせの題名（nagaya-tray は、これを自分の見張りで出すので重ねない） */
 export const PENDING_TITLE = '承認を待つ案があります'
 
@@ -74,6 +85,13 @@ export class OyaDaemon {
   locateKoya: () => Promise<string | null> = () => locate('koya')
   /** 終わっていない自由文の送信（テストで待つため） */
   readonly pendingSends = new Set<Promise<void>>()
+  /** ホストのコマンド（host_pre）の動かし方（テストでは差し替える） */
+  runHostPre: HostPreRunner = realHostPreRunner
+  /**
+   * ホストのスクリプトを動かしていて、まだセッションを作っていない作業の数（キーは t:<ひな形>・j:<定期の作業>）。
+   * そのあいだに、依頼と定期の作業が同じひな形で同時に始まり、同時に動かす数を超えないようにする
+   */
+  private readonly starting = new Map<string, number>()
 
   constructor(
     store: OyaStore,
@@ -139,6 +157,11 @@ export class OyaDaemon {
       this.log(`断った: ファイルの名前が使えない形です: ${fileId}`)
       return
     }
+    if (JOB_ID_RE.test(fileId)) {
+      // 同じ id の定期の作業があれば、その返事を上書きしないように、返事は書かずにログにだけ残す（チャットのスレッドにも結び付けない）
+      this.rejectUnlessUsed(fileId, 'id の先頭の job- は、定期の作業のために取ってあります。別の id にしてください')
+      return
+    }
     if (duplicate) {
       this.reject(fileId, '同じ id の依頼を処理したことがあります')
       return
@@ -170,8 +193,15 @@ export class OyaDaemon {
       else if (req.kind === 'propose-job') this.proposeJob(req)
       else this.proposeTemplate(req)
     } catch (e) {
-      this.reject(req.id, (e as Error).message)
+      if (e instanceof IdInUseError) this.rejectUnlessUsed(req.id, e.message)
+      else this.reject(req.id, (e as Error).message)
     }
+  }
+
+  /** 断る。ただし、同じ id の作業（返事か結果の置き場）がすでにあれば、その返事を上書きしないように、ログにだけ書く */
+  private rejectUnlessUsed(id: string, reason: string): void {
+    if (this.store.readResult(id) || existsSync(join(this.p.reports, id))) this.log(`断った（同じ id の作業があるので、返事は書かない）: ${id}: ${reason}`)
+    else this.reject(id, reason)
   }
 
   private reject(id: string, reason: string): void {
@@ -206,13 +236,29 @@ export class OyaDaemon {
    */
   private async start(id: string, t: Template, args: Record<string, string>, labels: Record<string, string>, ttlSec: number, message?: string): Promise<void> {
     // タブを入れるセッション（mode=tabs）は、依頼ごとのセッションの数に入れない
-    const running = t.asTab
-      ? this.startedCount((r) => r.template === t.name)
-      : (await this.hub.list({ ...OWNER, template: t.name })).filter((s) => s.labels.mode !== 'tabs').length
+    const running =
+      (t.asTab ? this.startedCount((r) => r.template === t.name) : (await this.hub.list({ ...OWNER, template: t.name })).filter((s) => s.labels.mode !== 'tabs').length) +
+      this.startingCount(`t:${t.name}`)
     if (running >= t.maxRunning) throw new OyaError(`ひな形 ${t.name} の作業が、同時に動かせる数（${t.maxRunning}）に達しています`)
     const reportDir = join(this.p.reports, id)
+    // 置き場がすでにあれば、ほかの作業のもの。使い回すと、その作業の入力や結果を取り違えるので始めない
+    if (existsSync(reportDir) || existsSync(join(this.p.inputs, id))) throw new IdInUseError(`同じ id（${id}）の作業の置き場がすでにあります`)
     mkdirSync(reportDir, { recursive: true })
-    const launch = buildLaunch(t, args, reportDir, id)
+    let inputDir: string | undefined
+    if (t.hostPre) {
+      inputDir = join(this.p.inputs, id)
+      mkdirSync(inputDir, { recursive: true })
+      const keys = [`t:${t.name}`, ...(labels.job ? [`j:${labels.job}`] : [])]
+      for (const k of keys) this.starting.set(k, this.startingCount(k) + 1)
+      let ok: boolean
+      try {
+        ok = await this.hostPre(id, t, args, inputDir, labels.job)
+      } finally {
+        for (const k of keys) this.starting.set(k, this.startingCount(k) - 1)
+      }
+      if (!ok) return
+    }
+    const launch = buildLaunch(t, args, reportDir, id, process.platform, inputDir)
     let sessionName: string
     let tab: string | undefined
     if (t.asTab) {
@@ -250,6 +296,32 @@ export class OyaDaemon {
       const send = this.sendMessage(id, tab, message).finally(() => this.pendingSends.delete(send))
       this.pendingSends.add(send)
     }
+  }
+
+  private startingCount(key: string): number {
+    return this.starting.get(key) ?? 0
+  }
+
+  /**
+   * ひな形の host_pre のコマンドを、ホストで動かす。失敗したら返事に failed を書き、false を返す（セッションは作らない）。
+   * コマンドの出力はホストのログにだけ書き、返事には理由（終了コードか時間切れ）だけを書く
+   */
+  private async hostPre(id: string, t: Template, args: Record<string, string>, inputDir: string, job?: string): Promise<boolean> {
+    const env: Record<string, string> = { OYA_INPUT_DIR: inputDir, OYA_REQUEST_ID: id, ...(job ? { OYA_JOB: job } : {}) }
+    for (const [k, v] of Object.entries(args)) env[argEnvName(k)] = v
+    const logPath = hostPreLogPath(this.p.log, id)
+    this.log(`ホストのコマンドを動かす: ${id}: ${JSON.stringify(t.hostPre)}`)
+    const r = await this.runHostPre({ command: t.hostPre!, env, cwd: this.p.hostScripts, timeoutSec: t.hostPreTimeoutSec, logPath }).catch(
+      (e: Error) => ({ ok: false as const, reason: `ホストのコマンドを動かせません: ${e.message}` }),
+    )
+    if (r.ok) {
+      this.log(`ホストのコマンドが終わった: ${id}`)
+      return true
+    }
+    this.store.writeResult(id, 'failed', { template: t.name, ...(job ? { job } : {}), reason: r.reason })
+    this.log(`失敗した: ${id}: ${r.reason}（出力は ${logPath}）`)
+    this.notify(`大家の作業が失敗しました: ${job ? `定期の作業 ${job}` : t.name}`, r.reason)
+    return false
   }
 
   /** 入力待ちになってから、自由文を送る（コマンドには埋め込まない） */
@@ -313,7 +385,8 @@ export class OyaDaemon {
 
   private proposeTemplate(req: ProposeTemplateRequest): void {
     this.checkPending()
-    parseTemplate(req.name, req.body)
+    // host_pre はホストで任意のコマンドを動かせるので、Claude の案には書かせない（人がひな形に手で書く）
+    if (parseTemplate(req.name, req.body).hostPre) throw new OyaError('host_pre（ホストで動かすコマンド）は、ひな形の案には書けません。人がひな形のファイルに手で書きます')
     this.store.writeProposal({ id: req.id, kind: req.kind, name: req.name, body: req.body, reason: req.reason, created: this.now().toISOString() })
     this.store.writeResult(req.id, 'pending', { kind: req.kind, name: req.name })
     this.log(`案を受け付けた: ${req.id}: ひな形 ${req.name}`)
@@ -390,7 +463,8 @@ export class OyaDaemon {
       const id = `job-${job.name}-${stamp}`
       if (this.store.readResult(id) || existsSync(join(this.p.reports, id))) continue
       try {
-        const running = (await this.hub.list({ ...OWNER, job: job.name })).length + this.startedCount((r) => r.job === job.name && r.mode === 'tab')
+        const running =
+          (await this.hub.list({ ...OWNER, job: job.name })).length + this.startedCount((r) => r.job === job.name && r.mode === 'tab') + this.startingCount(`j:${job.name}`)
         if (running > 0) {
           this.log(`定期の作業 ${job.name}: 前の回がまだ動いているので、この回は実行しない`)
           continue

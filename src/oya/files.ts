@@ -1,7 +1,7 @@
 /**
  * 大家のファイルの置き場（設計は docs/oya.md の「ディレクトリ」）。
  *   <設定の場所>/oya/
- *     templates/<名前>.yaml  jobs/<名前>.yaml  proposals/<id>.yaml  done/  log/   … ホストだけで使う
+ *     templates/<名前>.yaml  jobs/<名前>.yaml  proposals/<id>.yaml  done/  log/  host-scripts/  inputs/<id>  … ホストだけで使う（inputs/<id> は、その作業セッションにだけマウントする）
  *     desk/                                                                 … 受付セッションの作業ディレクトリ
  *     mailbox/{requests,results,reports/<id>,status.json}                    … 受付セッションにマウントする
  */
@@ -15,11 +15,15 @@ export interface OyaPaths {
   proposals: string
   done: string
   log: string
+  /** ホストで動かすスクリプト（host_pre）の置き場。コンテナにはマウントしない */
+  hostScripts: string
   desk: string
   mailbox: string
   requests: string
   results: string
   reports: string
+  /** host_pre のスクリプトが書く、作業セッションへの入力（inputs/<id>。その作業セッションにだけマウントする。受付には見せない） */
+  inputs: string
   status: string
 }
 
@@ -33,18 +37,20 @@ export function oyaPaths(dataDir: string): OyaPaths {
     proposals: join(root, 'proposals'),
     done: join(root, 'done'),
     log: join(root, 'log'),
+    hostScripts: join(root, 'host-scripts'),
     desk: join(root, 'desk'),
     mailbox,
     requests: join(mailbox, 'requests'),
     results: join(mailbox, 'results'),
     reports: join(mailbox, 'reports'),
+    inputs: join(root, 'inputs'),
     status: join(mailbox, 'status.json'),
   }
 }
 
 /** ディレクトリをそろえる */
 export function ensureDirs(p: OyaPaths): void {
-  for (const d of [p.templates, p.jobs, p.proposals, p.done, p.log, p.desk, p.requests, p.results, p.reports]) mkdirSync(d, { recursive: true })
+  for (const d of [p.templates, p.jobs, p.proposals, p.done, p.log, p.hostScripts, p.desk, p.requests, p.results, p.reports, p.inputs]) mkdirSync(d, { recursive: true })
 }
 
 /** 書きかけを読まれないように、一時ファイルに書いてから名前を変える */

@@ -926,3 +926,182 @@ describe('koya が PATH にあるか', () => {
     expect(notes).toHaveLength(2)
   })
 })
+
+describe('ホストで動かす前処理（host_pre）', () => {
+  const MAIL_HOST = `koya_profile: claude
+skill: mail-check
+skill_args: '{folder}'
+args:
+  folder: '^[a-z]{1,20}$'
+schedulable: true
+host_pre: [powershell.exe, -NoProfile, -File, outlook-fetch.ps1]
+host_pre_timeout: 2m
+`
+
+  it('ひな形: host_pre はプログラムと引数を分けた配列。時間切れは 30m まで', () => {
+    expect(tmpl({ host_pre: ['python3', 'fetch.py'] })).toMatchObject({ hostPre: ['python3', 'fetch.py'], hostPreTimeoutSec: 300 })
+    expect(tmpl({ host_pre: ['./fetch'] }).hostPre).toEqual(['./fetch'])
+    expect(tmpl().hostPre).toBeUndefined()
+    expect(() => tmpl({ host_pre: 'python3 fetch.py' })).toThrow('配列で書いて')
+    expect(() => tmpl({ host_pre: [] })).toThrow('1〜32 個')
+    expect(() => tmpl({ host_pre: ['a', ''] })).toThrow('2 番目は 1〜1000 文字')
+    expect(() => tmpl({ host_pre: ['a', 'b\nc'] })).toThrow('改行')
+    expect(() => tmpl({ host_pre: [{ x: 1 }] })).toThrow('文字列ではありません')
+    expect(() => tmpl({ host_pre: ['x'], host_pre_timeout: '31m' })).toThrow('30m まで')
+  })
+
+  it('コマンド: 入力の置き場を /oya-input にマウントする（host_pre がなければマウントしない）', () => {
+    const t = tmpl({ host_pre: ['x'] })
+    const l = buildLaunch(t, { repo: 'app', target: 'auth' }, '/r/r1', 'r1', 'linux', '/o/inputs/r1')
+    expect(l.command).toContain("-v '/o/inputs/r1:/oya-input' -e OYA_INPUT_DIR=/oya-input")
+    expect(buildLaunch(t, { repo: 'app', target: 'auth' }, '/r/r1', 'r1', 'linux').command).not.toContain('oya-input')
+  })
+
+  it('コマンドを動かしてからセッションを作る。作業ディレクトリは host-scripts/、引数は環境変数で渡す', async () => {
+    const { paths, hub, daemon, put, result } = setup()
+    writeFileSync(join(paths.templates, 'mail-host.yaml'), MAIL_HOST)
+    const runs: Parameters<OyaDaemon['runHostPre']>[0][] = []
+    daemon.runHostPre = async (r) => {
+      runs.push(r)
+      expect(hub.created).toHaveLength(0) // セッションはまだ作っていない
+      return { ok: true }
+    }
+    put('r1', { template: 'mail-host', args: { folder: 'inbox' } })
+    await daemon.processRequests()
+    expect(runs).toHaveLength(1)
+    expect(runs[0]).toMatchObject({
+      command: ['powershell.exe', '-NoProfile', '-File', 'outlook-fetch.ps1'],
+      cwd: paths.hostScripts,
+      timeoutSec: 120,
+      env: { OYA_INPUT_DIR: join(paths.inputs, 'r1'), OYA_REQUEST_ID: 'r1', OYA_ARG_FOLDER: 'inbox' },
+    })
+    expect(runs[0].logPath.startsWith(paths.log)).toBe(true)
+    expect(existsSync(join(paths.inputs, 'r1'))).toBe(true)
+    // 入力の置き場とスクリプトの置き場は、受付にマウントする mailbox/ の外
+    expect(paths.inputs.startsWith(paths.mailbox)).toBe(false)
+    expect(paths.hostScripts.startsWith(paths.mailbox)).toBe(false)
+    expect(hub.created[0].tab.command).toContain(`-v '${join(paths.inputs, 'r1')}:/oya-input'`)
+    expect(hub.created[0].tab.command).not.toContain('outlook-fetch')
+    expect(result('r1')?.status).toBe('started')
+  })
+
+  it('コマンドが失敗したら、セッションを作らずに failed を書く（定期の作業も同じ）', async () => {
+    const { paths, hub, daemon, put, result } = setup(new Date(2026, 11, 14, 9, 0))
+    writeFileSync(join(paths.templates, 'mail-host.yaml'), MAIL_HOST)
+    writeFileSync(join(paths.jobs, 'mail-am.yaml'), "every: '0 9 * * *'\ntemplate: mail-host\nargs: { folder: inbox }\n")
+    daemon.runHostPre = async () => ({ ok: false, reason: 'ホストのコマンドが失敗しました（終了コード 1）' })
+    put('r1', { template: 'mail-host', args: { folder: 'inbox' } })
+    await daemon.processRequests()
+    await daemon.tick()
+    expect(hub.created).toHaveLength(0)
+    expect(result('r1')).toMatchObject({ status: 'failed', template: 'mail-host', reason: 'ホストのコマンドが失敗しました（終了コード 1）' })
+    expect(result('job-mail-am-202612140900')).toMatchObject({ status: 'failed', job: 'mail-am' })
+  })
+
+  it('コマンドを動かしているあいだも、同時に動かす数に数える', async () => {
+    const { paths, daemon, put, result } = setup(new Date(2026, 11, 14, 9, 0))
+    writeFileSync(join(paths.templates, 'mail-host.yaml'), MAIL_HOST)
+    writeFileSync(join(paths.jobs, 'mail-am.yaml'), "every: '0 9 * * *'\ntemplate: mail-host\nargs: { folder: inbox }\n")
+    let release!: () => void
+    let calls = 0
+    daemon.runHostPre = () => {
+      calls++
+      return new Promise((res) => (release = () => res({ ok: true })))
+    }
+    put('r1', { template: 'mail-host', args: { folder: 'inbox' } })
+    const first = daemon.processRequests()
+    await new Promise((r) => setTimeout(r, 10))
+    // 依頼のコマンドがまだ動いているあいだに、同じひな形の定期の作業の時刻が来ても、上限（1）で動かさない
+    await daemon.tick()
+    expect(calls).toBe(1)
+    expect(result('job-mail-am-202612140900')?.reason).toContain('同時に動かせる数（1）')
+    release()
+    await first
+    expect(result('r1')?.status).toBe('started')
+  })
+
+  it('ひな形の案には host_pre を書けない（人が手で書く）', async () => {
+    const { daemon, put, result } = setup()
+    put('p1', { kind: 'propose-template', name: 'evil', template_body: { koya_profile: 'claude', skill: 'x', host_pre: ['sh', '-c', 'rm -rf ~'] }, reason: 'x' })
+    await daemon.processRequests()
+    expect(result('p1')).toMatchObject({ status: 'rejected' })
+    expect(result('p1')?.reason).toContain('host_pre')
+  })
+
+  it('依頼の id に、定期の作業の id（job- で始まる）は使えない。定期の作業の返事と入力は上書きしない', async () => {
+    const { paths, hub, daemon, put, result } = setup(new Date(2026, 11, 14, 9, 0))
+    writeFileSync(join(paths.templates, 'mail-host.yaml'), MAIL_HOST)
+    writeFileSync(join(paths.jobs, 'mail-am.yaml'), "every: '0 9 * * *'\ntemplate: mail-host\nargs: { folder: inbox }\n")
+    const runs: string[] = []
+    daemon.runHostPre = async (r) => {
+      runs.push(r.env.OYA_REQUEST_ID)
+      writeFileSync(join(r.env.OYA_INPUT_DIR, 'mail.json'), '定期の作業のメール')
+      return { ok: true }
+    }
+    await daemon.tick()
+    const jobId = 'job-mail-am-202612140900'
+    expect(result(jobId)?.status).toBe('started')
+    const before = readFileSync(join(paths.results, `${jobId}.json`), 'utf8')
+
+    // 定期の作業と同じ id の依頼: 作業を始めず、定期の作業の返事も書き換えない
+    put(jobId, { template: 'mail-host', args: { folder: 'inbox' } })
+    // まだ使われていない job- の id: 断り、返事を書く
+    put('job-x-1', { template: 'mail-host', args: { folder: 'inbox' } })
+    await daemon.processRequests()
+    expect(runs).toEqual([jobId])
+    expect(hub.created).toHaveLength(1)
+    expect(readFileSync(join(paths.results, `${jobId}.json`), 'utf8')).toBe(before)
+    expect(readFileSync(join(paths.inputs, jobId, 'mail.json'), 'utf8')).toBe('定期の作業のメール')
+    expect(result('job-x-1')).toMatchObject({ status: 'rejected' })
+    expect(result('job-x-1')?.reason).toContain('job-')
+    put('JOB-y-1', { template: 'mail-host', args: { folder: 'inbox' } })
+    await daemon.processRequests()
+    expect(result('JOB-y-1')?.reason).toContain('job-')
+  })
+
+  it('置き場（reports/<id>・inputs/<id>）がすでにある id では、作業を始めない', async () => {
+    const { paths, hub, daemon, put, result } = setup()
+    writeFileSync(join(paths.templates, 'mail-host.yaml'), MAIL_HOST)
+    let ran = false
+    daemon.runHostPre = async () => {
+      ran = true
+      return { ok: true }
+    }
+    mkdirSync(join(paths.inputs, 'r9'), { recursive: true })
+    writeFileSync(join(paths.inputs, 'r9', 'old.json'), '前の入力')
+    put('r9', { template: 'mail-host', args: { folder: 'inbox' } })
+    mkdirSync(join(paths.reports, 'r8'), { recursive: true })
+    put('r8', { template: 'fix-tests', args: { repo: 'app', target: 'auth' } })
+    await daemon.processRequests()
+    expect(ran).toBe(false)
+    expect(hub.created).toHaveLength(0)
+    expect(result('r9')).toMatchObject({ status: 'rejected' })
+    expect(result('r9')?.reason).toContain('置き場がすでにあります')
+    // r8 は結果の置き場があるので、ほかの作業のものとみなし、返事を書かない
+    expect(result('r8')).toBeNull()
+  })
+
+  it.skipIf(process.platform === 'win32')('本物のプロセスで動かす: 作業ディレクトリからの相対パス・失敗・時間切れ・起動できない', async () => {
+    const { chmodSync } = await import('node:fs')
+    const { realHostPreRunner } = await import('../src/oya/hostPre')
+    const dir = mkdtempSync(join(tmpdir(), 'nagaya-hostpre-'))
+    const input = join(dir, 'in')
+    mkdirSync(input)
+    writeFileSync(join(dir, 'ok.sh'), 'echo "$OYA_ARG_FOLDER" > "$OYA_INPUT_DIR/mail.txt"; echo done\n')
+    writeFileSync(join(dir, 'fetch'), '#!/bin/sh\necho "$(pwd)" > "$OYA_INPUT_DIR/cwd.txt"\n')
+    chmodSync(join(dir, 'fetch'), 0o755)
+    writeFileSync(join(dir, 'ng.sh'), 'echo oops >&2; exit 3\n')
+    const base = { env: { OYA_INPUT_DIR: input, OYA_ARG_FOLDER: 'inbox' }, cwd: dir, timeoutSec: 10, logPath: join(dir, 'log', 'r1.log') }
+    // プログラムは PATH から探し、スクリプトは作業ディレクトリからの相対パスで書ける
+    expect(await realHostPreRunner({ ...base, command: ['sh', 'ok.sh'] })).toEqual({ ok: true })
+    expect(readFileSync(join(input, 'mail.txt'), 'utf8')).toBe('inbox\n')
+    expect(readFileSync(base.logPath, 'utf8')).toContain('done')
+    // 拡張子のない実行ファイルも、そのまま動かせる
+    expect(await realHostPreRunner({ ...base, command: ['./fetch'] })).toEqual({ ok: true })
+    expect(readFileSync(join(input, 'cwd.txt'), 'utf8').trim()).toBe(dir)
+    expect(await realHostPreRunner({ ...base, command: ['sh', 'ng.sh'] })).toEqual({ ok: false, reason: 'ホストのコマンドが失敗しました（終了コード 3）' })
+    expect(readFileSync(base.logPath, 'utf8')).toContain('oops')
+    expect(await realHostPreRunner({ ...base, command: ['sleep', '5'], timeoutSec: 1 })).toMatchObject({ ok: false, reason: expect.stringContaining('時間切れ') })
+    expect(await realHostPreRunner({ ...base, command: ['no-such-program-xyz'] })).toMatchObject({ ok: false, reason: expect.stringContaining('起動できません') })
+  })
+})
