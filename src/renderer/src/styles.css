@@ -1308,9 +1308,6 @@ button.choice.esc {
 .board-card-since {
   margin-left: auto;
 }
-.board-card-status {
-  color: var(--amber-fg);
-}
 .board-empty {
   font-size: 12px;
   color: var(--muted);

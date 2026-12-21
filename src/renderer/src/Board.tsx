@@ -7,7 +7,7 @@ import type { ConnEvent } from './terminals'
  * ボード: タブ 1 枚をカード 1 枚にして、状態ごとの列（確認待ち・完了（未読）・作業中・入力待ち）に並べる。
  * 入力待ちのうち未読のもの（作業が終わって、まだ見ていないもの）は「完了（未読）」に分ける。
  * ツールの無いタブ（状態が分からず、端末は動いているもの）は出さない。
- * 終了・再接続中のタブは「入力待ち」に置き、カードに状態を出す。
+ * 終了・再接続中のタブも出さない。
  * 端末の中身は出さない（状態だけで動くので、出力を流さずに済む）。
  * カードをクリックすると、そのタブの端末を出す（端末の上の「ボードに戻る」で戻れる）
  */
@@ -26,7 +26,6 @@ interface Card {
   tab: TabConfig
   column: ColumnKey
   pcName: string
-  conn: ConnEvent | undefined
 }
 
 interface Props {
@@ -41,10 +40,9 @@ interface Props {
   onClose(): void
 }
 
-/** 置く列。ボードに出さないタブ（ツールなし）は null */
+/** 置く列。ボードに出さないタブ（ツールなし・終了・再接続中）は null */
 function columnOf(state: AgentState, conn: ConnEvent | undefined, unread: boolean): ColumnKey | null {
-  // 終了・再接続中は状態が unknown になるので、ツールなしより先に見る
-  if (conn && conn.status !== 'running') return 'idle'
+  if (conn && conn.status !== 'running') return null
   if (state === 'unknown') return null
   if (state === 'idle' && unread) return 'done'
   return state
@@ -77,7 +75,7 @@ export function Board({ visible, pcs, states, unread, conns, since, onOpen, onCl
       sec.sessions.filter((session) => !isOyaDesk(session)).flatMap((session) =>
         session.tabs.flatMap((tab) => {
           const column = columnOf(states[tab.id] ?? 'unknown', conns[tab.id], !!unread[tab.id])
-          return column ? [{ session, tab, column, pcName: pc.name, conn: conns[tab.id] }] : []
+          return column ? [{ session, tab, column, pcName: pc.name }] : []
         }),
       ),
     ),
@@ -115,12 +113,6 @@ export function Board({ visible, pcs, states, unread, conns, since, onOpen, onCl
                   const at = since[c.tab.id]
                   const multi = c.session.tabs.length > 1
                   const sub = [c.tab.host, showPc ? c.pcName : ''].filter(Boolean).join(' · ')
-                  const status =
-                    c.conn?.status === 'reconnecting'
-                      ? `再接続中（${c.conn.attempt ?? 1} 回目）`
-                      : c.conn?.status === 'exited'
-                        ? '終了'
-                        : ''
                   return (
                     <button
                       key={c.tab.id}
@@ -135,7 +127,6 @@ export function Board({ visible, pcs, states, unread, conns, since, onOpen, onCl
                       {sub ? <span className="board-card-sub">{sub}</span> : null}
                       <span className="board-card-foot">
                         {unread[c.tab.id] ? <span className="unread-tag">未読</span> : null}
-                        {status ? <span className="board-card-status">{status}</span> : null}
                         {at ? <span className="board-card-since">{elapsed(now - at)}</span> : null}
                       </span>
                     </button>
