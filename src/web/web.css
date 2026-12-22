@@ -948,3 +948,24 @@ body.box-window {
   padding: 4px 10px;
   cursor: pointer;
 }
+
+/* ---- キーの置き換えの窓（src/web/keyRemap.ts）。音声入力の設定の窓の形を使う ---- */
+.key-remap .remap-rules {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.key-remap .remap-rule {
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.key-remap .remap-arrow {
+  color: var(--text2);
+}
+.key-remap .remap-spacer {
+  flex: 1 1 auto;
+}
+.dialog.key-remap select {
+  width: auto;
+}

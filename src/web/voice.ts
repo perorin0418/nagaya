@@ -169,7 +169,7 @@ let cancelRecording: (() => void) | null = null
  * 次に押したキーを 1 つ受け取る（端末やページには届けない）。allowModifier なら、修飾キーだけを押して離したものも受け取る。
  * Esc（修飾キーなし）でやめると null
  */
-function recordKey(allowModifier: boolean): Promise<KeyStroke | null> {
+export function recordKey(allowModifier: boolean): Promise<KeyStroke | null> {
   cancelRecording?.()
   return new Promise((resolve) => {
     let pendingMod: KeyStroke | null = null
@@ -223,7 +223,7 @@ function isTextField(t: EventTarget | null): boolean {
 }
 
 /** nagaya のショートカット（api.ts。Ctrl+Shift + E・O・K・D・S・R・矢印）と重なるなら、その理由（両方が動いてしまうため） */
-function shortcutProblem(k: KeyStroke): string | null {
+export function shortcutProblem(k: KeyStroke): string | null {
   if (!k.ctrl || !k.shift || k.alt || k.meta || !/^(Key[EOKDSR]|Arrow(Up|Down|Left|Right))$/.test(k.code)) return null
   return `${keyStrokeLabel(k)} は nagaya のショートカットに使っています。ほかのキーを選んでください。`
 }
@@ -484,7 +484,8 @@ class VoicePanel {
       await wait(s.sendDelayMs)
       // 待つあいだに、また押して聞き始めていたら、送るのをやめる（次の文の前に Enter を押さない）
       if (this.phase !== 'idle') return
-      const bytes = keyStrokeBytes(k, appCursor)
+      // キーの置き換えに当てはまれば、端末で押したときと同じに置き換える
+      const bytes = terminals.remapForFocused(k) ?? keyStrokeBytes(k, appCursor)
       if (bytes) terminals.inputToFocused(bytes)
     }
   }

@@ -12,9 +12,12 @@ import { WebLinksAddon } from '@xterm/addon-web-links'
 import { Terminal } from '@xterm/xterm'
 import type { TerminalMenuAction } from '@shared/api'
 import { compileRuleSet, type DetectResult } from '@shared/detect'
+import { remapKey } from '@shared/keyRemap'
+import { keyStrokeOf, type KeyStroke } from '@shared/voice'
 import { DEFAULT_FONT, fontFamilyCss } from '@shared/font'
 import type { StreamAction, TabStatus } from '@shared/remote/protocol'
 import type { AgentState, FontSetting, RulesPayload, TabConfig } from '@shared/types'
+import { getKeyRemap } from './keyRemapSetting'
 import { showMenu } from './menu'
 import { releaseTextTarget } from './textTarget'
 import { TicketLinkProvider, type TicketHandler } from './ticketLinks'
@@ -404,6 +407,14 @@ class TerminalManager {
       // Ctrl+V はブラウザの貼り付け（paste イベント）に任せる（xterm.js がブラケットペーストで送る）
       if (key === 'v') return false
     }
+    // キーの置き換え（≡ の「キーの置き換え…」で登録したもの）
+    const remapped = this.remap(e.id, keyStrokeOf(ev), ev.isComposing || ev.keyCode === 229)
+    if (remapped !== null) {
+      ev.preventDefault()
+      this.reclaimSize(e)
+      this.link?.input(e.id, remapped)
+      return false
+    }
     // Shift+Enter: Claude Code の入力欄で改行する（ESC + CR を送る）
     if (key === 'enter' && ev.shiftKey && !ev.ctrlKey && !ev.altKey) {
       ev.preventDefault()
@@ -411,6 +422,24 @@ class TerminalManager {
       return false
     }
     return true
+  }
+
+  /** キーの置き換え（@shared/keyRemap）で送る文字。置き換えないなら null */
+  private remap(id: string, key: KeyStroke, composing = false): string | null {
+    const e = this.entries.get(id)
+    if (!e) return null
+    return remapKey(getKeyRemap(), {
+      key,
+      composing,
+      agent: e.cfg.agent,
+      state: this.candidate(id),
+      appCursor: e.term.modes.applicationCursorKeysMode,
+    })
+  }
+
+  /** 最後にキーボードの入力先になったタブで、そのキーを押したときの置き換え（音声入力の送るキー）。置き換えないなら null */
+  remapForFocused(key: KeyStroke): string | null {
+    return this.lastFocused ? this.remap(this.lastFocused, key) : null
   }
 
   private async contextMenu(e: Entry): Promise<void> {

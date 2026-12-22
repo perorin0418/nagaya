@@ -379,7 +379,7 @@ export const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   sendDelayMs: 150,
 }
 
-function normalizeKeyStroke(v: unknown): KeyStroke | null {
+export function normalizeKeyStroke(v: unknown): KeyStroke | null {
   const o = v as Partial<Record<keyof KeyStroke, unknown>> | null
   if (!o || typeof o.code !== 'string' || !o.code || typeof o.key !== 'string') return null
   return { code: o.code, key: o.key, ctrl: o.ctrl === true, alt: o.alt === true, shift: o.shift === true, meta: o.meta === true }

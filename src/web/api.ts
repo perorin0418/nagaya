@@ -29,6 +29,7 @@ import { alertDialog, confirmDialog, showMenu } from '../renderer/src/menu'
 import { getTheme, setTheme } from '../renderer/src/termTheme'
 import { terminals } from '../renderer/src/terminals'
 import { ensureWebFont } from '../renderer/src/webfonts'
+import { openKeyRemapSettings } from './keyRemap'
 import type { MultiPc } from './multi'
 import { openOyaDeskSettings } from './oyaDesk'
 import type { Speaker } from './speech'
@@ -165,6 +166,7 @@ export function createRemoteApi(opts: RemoteApiOptions): NagayaApi {
     | { k: 'menu'; a: MenuAction }
     | { k: 'theme'; t: ThemeSetting }
     | { k: 'keep' }
+    | { k: 'key-remap' }
     | { k: 'reload-rules' }
     | { k: 'notify' }
     | { k: 'speech' }
@@ -193,6 +195,7 @@ export function createRemoteApi(opts: RemoteApiOptions): NagayaApi {
         })),
       },
       { label: '端末のフォント…', value: m('font-settings') },
+      { label: 'キーの置き換え…', value: { k: 'key-remap' } },
       ...(opts.speaker ? [{ label: '読み上げの設定…', value: { k: 'speech' } as AppMenuValue }] : []),
       { label: '終了したときの画面を次の起動でも出す（すべての PC）', checked: keepScreen, value: { k: 'keep' } },
       {
@@ -222,6 +225,9 @@ export function createRemoteApi(opts: RemoteApiOptions): NagayaApi {
         break
       case 'notify':
         await Notification.requestPermission()
+        break
+      case 'key-remap':
+        openKeyRemapSettings()
         break
       case 'speech':
         opts.speaker?.openSettings()
