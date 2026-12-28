@@ -91,3 +91,70 @@ test('メッセージ待ちのチームメイト（idle）は、動いている�
   await $.turn.complete({ turnId: 't1', reason: 'answer', answer: '', durationMs: 1, isAborted: false })
   expect(seen.at(-1)).toBe('[nagaya:idle]')
 })
+
+/** メインが止まるときの Stop フックを、background_tasks を付けて起こす */
+function stop($: Parameters<Parameters<typeof test>[1]>[0], tasks: { id: string; type: string }[]) {
+  return $.classic.Stop({
+    hook_event_name: 'Stop',
+    session_id: 's',
+    transcript_path: '/t',
+    cwd: '/',
+    stop_hook_active: false,
+    background_tasks: tasks.map((t) => ({ ...t, status: 'running', description: '' })),
+  } as never)
+}
+
+test('バックグラウンドのシェルが動いている間は、メインのターンが終わっても作業中（Stop が先）', async ($, on) => {
+  const seen = recordStatus(on)
+  on('turn.start', () => ({ turnId: 't1' }))
+  on('turn.complete', () => ({ text: '' }))
+  on('classic.Stop', () => ({}))
+
+  await $.turn.start({ text: 'hi', turnId: 't1' })
+  await stop($, [{ id: 'b1', type: 'shell' }])
+  await $.turn.complete({ turnId: 't1', reason: 'answer', answer: '', durationMs: 1, isAborted: false })
+  expect(seen.at(-1)).toBe('[nagaya:working]')
+})
+
+test('バックグラウンドのシェルが動いている間は、メインのターンが終わっても作業中（Stop が後）', async ($, on) => {
+  const seen = recordStatus(on)
+  on('turn.start', () => ({ turnId: 't1' }))
+  on('turn.complete', () => ({ text: '' }))
+  on('classic.Stop', () => ({}))
+
+  await $.turn.start({ text: 'hi', turnId: 't1' })
+  await $.turn.complete({ turnId: 't1', reason: 'answer', answer: '', durationMs: 1, isAborted: false })
+  await stop($, [{ id: 'b1', type: 'monitor' }])
+  expect(seen.at(-1)).toBe('[nagaya:working]')
+})
+
+test('シェルの完了の知らせで始まったターンが、作業を残さずに終われば入力待ち', async ($, on) => {
+  const seen = recordStatus(on)
+  on('turn.start', () => ({ turnId: 't1' }))
+  on('turn.complete', () => ({ text: '' }))
+  on('classic.Stop', () => ({}))
+
+  await $.turn.start({ text: 'hi', turnId: 't1' })
+  await stop($, [{ id: 'b1', type: 'shell' }])
+  await $.turn.complete({ turnId: 't1', reason: 'answer', answer: '', durationMs: 1, isAborted: false })
+
+  await $.turn.start({ text: '<task-notification>', turnId: 't2' })
+  expect(seen.at(-1)).toBe('[nagaya:working]')
+  await stop($, [])
+  await $.turn.complete({ turnId: 't2', reason: 'answer', answer: '', durationMs: 1, isAborted: false })
+  expect(seen.at(-1)).toBe('[nagaya:idle]')
+})
+
+test('最後のサブエージェントが終わっても、シェルが残っていれば作業中', async ($, on) => {
+  const seen = recordStatus(on)
+  stubAgents(on, () => [{ id: 'a1', status: 'running' }])
+  on('turn.start', () => ({ turnId: 't1' }))
+  on('turn.complete', () => ({ text: '' }))
+  on('classic.Stop', () => ({}))
+
+  await $.turn.start({ text: 'hi', turnId: 't1' })
+  await stop($, [{ id: 'a1', type: 'subagent' }, { id: 'b1', type: 'shell' }])
+  await $.turn.complete({ turnId: 't1', reason: 'answer', answer: '', durationMs: 1, isAborted: false })
+  await $.turn.complete({ turnId: 't2', reason: 'answer', answer: '', durationMs: 1, isAborted: false, agentId: 'a1' })
+  expect(seen.at(-1)).toBe('[nagaya:working]')
+})
