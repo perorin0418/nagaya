@@ -5,8 +5,10 @@ import type { AgentInfo, EngineInterface, Register } from 'claude-code'
  * nagaya の判定ルール（rules/claude.json）がこの文字を読む。
  *
  * - working: メインのターンが始まった（turn.start）。
- *            メインのターンが終わっても、サブエージェントが動いている間は working のまま
- * - idle:    メインのターンが終わり、動いているサブエージェントもない（中断・エラーで終わったときも）
+ *            メインのターンが終わっても、バックグラウンドの作業（サブエージェント・シェル・モニター・
+ *            ワークフロー）が動いている間は working のまま。終われば Claude Code が自分で続きを始めるので、
+ *            人が答える必要はない
+ * - idle:    メインのターンが終わり、動いているバックグラウンドの作業もない（中断・エラーで終わったときも）
  * - blocked: AskUserQuestion の質問に答えるのを待っている
  *
  * 許可の確認待ちは mod からは分からない（確認の画面はエンジンだけが描き、知らせるイベントがない）。
@@ -27,10 +29,31 @@ async function hasActiveAgent($: EngineInterface, except?: string): Promise<bool
   }
 }
 
+/**
+ * メインの状態の覚え書き。モジュールの変数なので、mod の再読み込みで初期値に戻る
+ */
+const main = {
+  /** メインのターンが終わったか（turn.complete）。turn.start で false に戻す */
+  done: false,
+  /** メインのターンは終わったが、バックグラウンドの作業が動いているので working にしているか */
+  held: false,
+  /**
+   * 直近の Stop フックが知らせた、動いているバックグラウンドの作業（サブエージェント以外）があるか。
+   * サブエージェントは $.agent.list() で見るので、ここには数えない
+   */
+  otherBackground: false,
+}
+
+/** メインのターンが終わった後の印を書く（exceptAgent: 終わったばかりで、一覧ではまだ動いているサブエージェント） */
+async function settle($: EngineInterface, exceptAgent?: string): Promise<void> {
+  main.held = main.otherBackground || (await hasActiveAgent($, exceptAgent))
+  $.ui.status(mark(main.held ? 'working' : 'idle'))
+}
+
 export const register: Register = (on) => {
-  // メインのターンは終わったが、サブエージェントが動いているので working にしているか。
-  // モジュールの変数なので、mod の再読み込みで false に戻る
-  let heldForAgents = false
+  main.done = false
+  main.held = false
+  main.otherBackground = false
 
   on('session.start', async ($, e, next) => {
     const r = await next(e)
@@ -41,22 +64,31 @@ export const register: Register = (on) => {
   // サブエージェントのターン（agentId あり）は、メインの状態を working にしない
   on('turn.start', ($, e, next) => {
     if (e.agentId === undefined) {
-      heldForAgents = false
+      main.done = false
+      main.held = false
+      main.otherBackground = false
       $.ui.status(mark('working'))
     }
     return next(e)
   })
 
+  // メインが止まるときの Stop フックは、動いているバックグラウンドの作業の一覧（background_tasks）を持つ。
+  // turn.complete との前後が決まっていないので、ターンが終わった後に来たときは、ここで印を書き直す
+  on('classic.Stop', async ($, e, next) => {
+    const r = await next(e)
+    main.otherBackground = (e.background_tasks ?? []).some((t) => t.type !== 'subagent')
+    if (main.done) await settle($)
+    return r
+  })
+
   on('turn.complete', async ($, e, next) => {
     const r = await next(e)
     if (e.agentId === undefined) {
-      // バックグラウンドのサブエージェントに任せてメインが止まったときは、working のまま
-      heldForAgents = await hasActiveAgent($)
-      $.ui.status(mark(heldForAgents ? 'working' : 'idle'))
-    } else if (heldForAgents && !(await hasActiveAgent($, e.agentId))) {
-      // メインが止まっている間に、最後のサブエージェントが終わった
-      heldForAgents = false
-      $.ui.status(mark('idle'))
+      main.done = true
+      await settle($)
+    } else if (main.held) {
+      // メインが止まっている間に、サブエージェントが終わった（終わる本人は一覧でまだ running なので除く）
+      await settle($, e.agentId)
     }
     return r
   })
